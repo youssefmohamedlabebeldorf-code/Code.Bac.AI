@@ -21,6 +21,8 @@ function normalizeRestBaseUrl(raw: string): string {
   return `${trimmed}/rest/v1`;
 }
 
+
+
 export const SUPABASE_URL = normalizeProjectUrl(RAW_URL);
 export const SUPABASE_REST_URL = normalizeRestBaseUrl(RAW_URL);
 export const SUPABASE_ANON_KEY = String(RAW_KEY || '').trim();

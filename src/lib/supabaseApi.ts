@@ -161,7 +161,57 @@ function parseJsonBody(options: RequestInit): any {
   }
 }
 
+export async function getRegisteredStaffUsers(): Promise<any[]> {
+  try {
+    const staff = await sbSelect('users', { role: 'in.(super_admin,supervisor)' });
+    return Array.isArray(staff) ? staff : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function findStaffUser(identifier: string): Promise<any | null> {
+  const clean = String(identifier || '').trim().toLowerCase();
+  if (!clean) return null;
+  const staff = await getRegisteredStaffUsers();
+  const digits = clean.replace(/\D+/g, '');
+  return (
+    staff.find(
+      (u: any) =>
+        String(u.email || '').trim().toLowerCase() === clean ||
+        String(u.username || '').trim().toLowerCase() === clean ||
+        (digits.length >= 8 && String(u.phone || '').replace(/\D+/g, '') === digits)
+    ) || null
+  );
+}
+
+function isInPasswordRecoveryFlow(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname.replace(/\/+$/, '');
+  const hash = window.location.hash || '';
+  return (
+    pathname === '/reset-password' ||
+    hash.startsWith('#/reset-password') ||
+    hash.includes('type=recovery')
+  );
+}
+
 async function getCurrentUserFromSupabase(): Promise<UserProfile | null> {
+  try {
+    if (!isInPasswordRecoveryFlow()) {
+      const { data: sbSessionData } = await supabase.auth.getSession();
+      const sbUser = sbSessionData?.session?.user;
+      if (sbUser?.email) {
+        const staff = await findStaffUser(sbUser.email);
+        if (staff && !staff.is_blocked && !staff.deleted_at) {
+          return formatUserRow(staff);
+        }
+      }
+    }
+  } catch {
+    // ignore Supabase Auth session read errors and check app token
+  }
+
   const token = getTokenFromStorage();
   if (!token) return null;
   try {
@@ -541,13 +591,58 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     }
   }
 
+  if (pathname === '/api/public/check-staff-email' && method === 'GET') {
+    const email = String(query.get('email') || '').trim().toLowerCase();
+    const staff = email ? await findStaffUser(email) : null;
+    return { is_staff: Boolean(staff) } as T;
+  }
+
   if (pathname === '/api/auth/login' && method === 'POST') {
     const identifier = String(body.identifier || '').trim().toLowerCase();
     const password = String(body.password || '');
     if (!identifier || !password) {
       throw new Error('يرجى إدخال البريد أو الهاتف وكلمة المرور');
     }
-    const users = await sbSelect('users');
+
+    const staffMatch = await findStaffUser(identifier);
+    if (staffMatch) {
+      let staffAuthed = false;
+      if (staffMatch.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(staffMatch.email))) {
+        try {
+          const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
+            email: String(staffMatch.email).trim().toLowerCase(),
+            password,
+          });
+          if (!sbErr && sbData?.user) {
+            staffAuthed = true;
+            const syncedHash = await hashPassword(password);
+            await sbUpdate('users', { id: `eq.${staffMatch.id}` }, { password_hash: syncedHash }).catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!staffAuthed) {
+        staffAuthed = await verifyPassword(password, staffMatch.password_hash);
+        if (staffAuthed && staffMatch.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(staffMatch.email)) && password.length >= 6) {
+          supabase.auth
+            .signUp({
+              email: String(staffMatch.email).trim().toLowerCase(),
+              password,
+              options: { data: { full_name: staffMatch.full_name, role: staffMatch.role } },
+            })
+            .catch(() => {});
+        }
+      }
+      if (!staffAuthed) {
+        throw new Error('بيانات الدخول غير صحيحة');
+      }
+      if (staffMatch.is_blocked) throw new Error('تم حظر هذا الحساب من قبل الإدارة');
+      const token = await createSupabaseSession(Number(staffMatch.id));
+      return { user: formatUserRow(staffMatch), token } as T;
+    }
+
+    const users = await sbSelect('users', { role: 'eq.student' });
     const digits = identifier.replace(/\D+/g, '');
     const match = users.find(
       (u: any) =>
@@ -584,40 +679,56 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   }
 
   if (pathname === '/api/auth/admin-login' && method === 'POST') {
-    const username = String(body.username || '').trim().toLowerCase();
+    const identifier = String(body.email || body.username || '').trim().toLowerCase();
     const password = String(body.password || '');
-    if (!username || !password) {
-      throw new Error('يرجى إدخال اسم المستخدم وكلمة المرور');
+    if (!identifier || !password) {
+      throw new Error('يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور');
     }
-    const users = await sbSelect('users', { role: 'in.(super_admin,supervisor)' });
-    const match = users.find(
-      (u: any) =>
-        String(u.username || '').toLowerCase() === username || String(u.email || '').toLowerCase() === username
-    );
-    let adminPassValid = Boolean(match && (await verifyPassword(password, match.password_hash)));
-    if (!adminPassValid && match && match.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(match.email))) {
+
+    const staffMatch = await findStaffUser(identifier);
+    if (!staffMatch) {
+      throw new Error('بيانات الدخول غير صحيحة — هذا الحساب غير مسجل كمشرف في إعدادات المنصة');
+    }
+    if (staffMatch.is_blocked) {
+      throw new Error('تم حظر هذا الحساب من قبل الإدارة');
+    }
+
+    let staffAuthed = false;
+    if (staffMatch.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(staffMatch.email))) {
       try {
-        const { data: sbAuthData, error: sbAuthErr } = await supabase.auth.signInWithPassword({
-          email: String(match.email).trim().toLowerCase(),
+        const { data: sbData, error: sbErr } = await supabase.auth.signInWithPassword({
+          email: String(staffMatch.email).trim().toLowerCase(),
           password,
         });
-        if (!sbAuthErr && sbAuthData?.user) {
-          adminPassValid = true;
+        if (!sbErr && sbData?.user) {
+          staffAuthed = true;
           const syncedHash = await hashPassword(password);
-          await sbUpdate('users', { id: `eq.${match.id}` }, { password_hash: syncedHash }).catch(() => {});
-          await supabase.auth.signOut().catch(() => {});
+          await sbUpdate('users', { id: `eq.${staffMatch.id}` }, { password_hash: syncedHash }).catch(() => {});
         }
       } catch {
-        // ignore fallback auth error
+        // ignore Supabase Auth network error
       }
     }
-    if (!match || !adminPassValid) {
+
+    if (!staffAuthed) {
+      staffAuthed = await verifyPassword(password, staffMatch.password_hash);
+      if (staffAuthed && staffMatch.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(staffMatch.email)) && password.length >= 6) {
+        supabase.auth
+          .signUp({
+            email: String(staffMatch.email).trim().toLowerCase(),
+            password,
+            options: { data: { full_name: staffMatch.full_name, role: staffMatch.role } },
+          })
+          .catch(() => {});
+      }
+    }
+
+    if (!staffAuthed) {
       throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
     }
-    if (match.is_blocked) throw new Error('تم حظر هذا الحساب');
 
-    const token = await createSupabaseSession(Number(match.id));
-    return { user: formatUserRow(match), token } as T;
+    const token = await createSupabaseSession(Number(staffMatch.id));
+    return { user: formatUserRow(staffMatch), token } as T;
   }
 
   if (pathname === '/api/auth/register' && method === 'POST') {
@@ -626,6 +737,11 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     const password = String(body.password || '');
     if (!fullName || !email || password.length < 4) {
       throw new Error('يرجى إدخال الاسم والبريد وكلمة مرور لا تقل عن 4 أحرف');
+    }
+
+    const isStaff = await findStaffUser(email);
+    if (isStaff) {
+      throw new Error('هذا البريد الإلكتروني مسجل لحساب مشرف على المنصة ولا يمكن استخدامه كحساب طالب.');
     }
 
     const existing = await sbSelect('users', { email: `eq.${email}`, limit: '1' });
@@ -736,13 +852,20 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   if (pathname === '/api/auth/change-password' && method === 'POST') {
     const user = await getCurrentUserFromSupabase();
     if (!user) throw new Error('Authentication required');
+    const currentPassword = String(body.current_password || '');
+    const newPassword = String(body.new_password || '');
+
     const rows = await sbSelect('users', { id: `eq.${user.id}`, limit: '1' });
     const row = rows[0];
-    if (!row || !(await verifyPassword(String(body.current_password || ''), row.password_hash))) {
+    if (!row || !(await verifyPassword(currentPassword, row.password_hash))) {
       throw new Error('كلمة المرور الحالية غير صحيحة');
     }
-    const newHash = await hashPassword(String(body.new_password || ''));
+    const newHash = await hashPassword(newPassword);
     await sbUpdate('users', { id: `eq.${user.id}` }, { password_hash: newHash });
+
+    if (row.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(row.email))) {
+      await supabase.auth.updateUser({ password: newPassword }).catch(() => {});
+    }
     return { ok: true } as T;
   }
 

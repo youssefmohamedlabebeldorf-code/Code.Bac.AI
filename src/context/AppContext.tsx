@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { Language, PlatformSettings, Theme, UserProfile } from '../types.ts';
 import { apiFetch, setAuthToken } from '../lib/api.ts';
+import { supabase } from '../lib/supabaseClient.ts';
 import { connectWs, disconnectWs, reconnectWsAuth } from '../lib/ws.ts';
 
 const DEFAULT_SETTINGS: PlatformSettings = {
@@ -253,6 +254,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     refreshMe();
     refreshPlatformSettings();
+    const { data: authSub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'SIGNED_OUT') {
+        refreshMe();
+      }
+    });
+    return () => {
+      authSub.subscription.unsubscribe();
+    };
   }, [refreshMe, refreshPlatformSettings]);
 
   useEffect(() => {
@@ -310,6 +319,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const logout = useCallback(async () => {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    try {
+      await supabase.auth.signOut();
     } catch {
       // ignore
     }
