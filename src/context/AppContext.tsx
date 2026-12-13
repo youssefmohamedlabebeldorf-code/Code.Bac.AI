@@ -105,11 +105,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const nameAr = platformSettings.platform_name_ar || 'كود باك';
-    const nameEn = platformSettings.platform_name_en || 'Code Pack';
+    const nameEn = platformSettings.platform_name_en || 'CodePack';
     const nextTitle =
       lang === 'ar'
-        ? `${nameAr} | ${nameEn} — منصة تعليم البرمجة`
-        : `${nameEn} | ${nameAr} — Coding Academy`;
+        ? 'كود باك | CodePack - منصة تعلم البرمجة التفاعلية'
+        : 'CodePack - Interactive Coding Platform';
     document.title = nextTitle;
 
     const descText =
