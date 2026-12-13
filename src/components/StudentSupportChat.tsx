@@ -91,7 +91,7 @@ export const StudentSupportChat: React.FC<StudentSupportChatProps> = ({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+  }, [(messages || []).length]);
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -217,7 +217,7 @@ export const StudentSupportChat: React.FC<StudentSupportChatProps> = ({
             <div className="h-12 w-2/3 rounded-2xl bg-slate-200 dark:bg-slate-800 animate-pulse" />
             <div className="h-12 w-1/2 ms-auto rounded-2xl bg-blue-100 dark:bg-blue-950/40 animate-pulse" />
           </div>
-        ) : messages.length === 0 ? (
+        ) : (messages || []).length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-6 py-8 space-y-2">
             <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 flex items-center justify-center">
               <Headset className="w-6 h-6" />
@@ -232,7 +232,7 @@ export const StudentSupportChat: React.FC<StudentSupportChatProps> = ({
             </p>
           </div>
         ) : (
-          messages.map((msg) => (
+          (messages || []).map((msg) => (
             <ChatMessageBubble
               key={msg.id}
               message={msg}

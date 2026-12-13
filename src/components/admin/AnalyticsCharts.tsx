@@ -383,7 +383,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ onStatsRefresh
 
         {loading ? (
           <div className="h-36 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
-        ) : visitsByCountry.length === 0 ? (
+        ) : (visitsByCountry || []).length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
             {lang === 'ar' ? 'لم تُسجّل زيارات بعد.' : 'No visits recorded yet.'}
           </p>

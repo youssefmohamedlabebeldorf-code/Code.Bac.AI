@@ -325,11 +325,11 @@ export const CoursesPage: React.FC = () => {
 
           <div className="grid grid-cols-3 max-w-lg mx-auto border border-slate-200 dark:border-slate-800 rounded-2xl divide-x rtl:divide-x-reverse divide-slate-200 dark:divide-slate-800 bg-slate-50 dark:bg-slate-950">
             <div className="p-4">
-              <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">{tracks.length}</div>
+              <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">{(tracks || []).length}</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">{lang === 'ar' ? 'مسارات' : 'Tracks'}</div>
             </div>
             <div className="p-4">
-              <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">{courses.length}</div>
+              <div className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">{(courses || []).length}</div>
               <div className="text-xs text-slate-500 dark:text-slate-400">{lang === 'ar' ? 'دورة' : 'Courses'}</div>
             </div>
             <div className="p-4">
@@ -416,7 +416,7 @@ export const CoursesPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
             {(
               [
-                ['all', lang === 'ar' ? `جميع الدورات (${courses.length})` : `All Courses (${courses.length})`],
+                ['all', lang === 'ar' ? `جميع الدورات (${(courses || []).length})` : `All Courses (${(courses || []).length})`],
                 ['enrolled', lang === 'ar' ? `الدورات المشترك فيها (${enrolledTotal})` : `Enrolled (${enrolledTotal})`],
                 ['unsubscribed', lang === 'ar' ? `دورات غير مشترك فيها (${unsubscribedTotal})` : `Not Enrolled (${unsubscribedTotal})`],
               ] as const
@@ -442,16 +442,16 @@ export const CoursesPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
             {(
               [
-                ['all', lang === 'ar' ? `الكل (${courses.length})` : `All (${courses.length})`],
+                ['all', lang === 'ar' ? `الكل (${(courses || []).length})` : `All (${(courses || []).length})`],
                 [
                   'track',
                   !isStaff && user?.academic_year
                     ? lang === 'ar'
-                      ? `دورات سنتي (${trackCoursesAll.length})`
-                      : `My Year (${trackCoursesAll.length})`
+                      ? `دورات سنتي (${(trackCoursesAll || []).length})`
+                      : `My Year (${(trackCoursesAll || []).length})`
                     : lang === 'ar'
-                      ? `ضمن المسار والسنة (${trackCoursesAll.length})`
-                      : `Tracks & Years (${trackCoursesAll.length})`,
+                      ? `ضمن المسار والسنة (${(trackCoursesAll || []).length})`
+                      : `Tracks & Years (${(trackCoursesAll || []).length})`,
                 ],
                 [
                   'other',
@@ -500,7 +500,7 @@ export const CoursesPage: React.FC = () => {
                 className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="">{lang === 'ar' ? 'كل المسارات' : 'All Tracks'}</option>
-                {tracks.map((tr) => (
+                {(tracks || []).map((tr) => (
                   <option key={tr.id} value={tr.id}>
                     {lang === 'ar' ? tr.title_ar : tr.title_en}
                   </option>
@@ -594,7 +594,7 @@ export const CoursesPage: React.FC = () => {
               </p>
             </div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-              {trackCourses.length} {lang === 'ar' ? 'دورة' : 'courses'}
+              {(trackCourses || []).length} {lang === 'ar' ? 'دورة' : 'courses'}
             </span>
           </div>
 
@@ -604,7 +604,7 @@ export const CoursesPage: React.FC = () => {
                 <div key={n} className="h-80 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 animate-pulse" />
               ))}
             </div>
-          ) : trackCourses.length === 0 ? (
+          ) : (trackCourses || []).length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-slate-500 dark:text-slate-400 space-y-3">
               <p className="text-sm">
                 {lang === 'ar' ? 'لا توجد دورات ضمن سنتك مطابقة للتصفية الحالية.' : 'No year courses match the current filter.'}
@@ -624,7 +624,7 @@ export const CoursesPage: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {trackCourses.map((course) => renderCourseCard(course))}
+              {(trackCourses || []).map((course) => renderCourseCard(course))}
             </div>
           )}
         </section>
@@ -647,7 +647,7 @@ export const CoursesPage: React.FC = () => {
               </p>
             </div>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-              {otherCourses.length} {lang === 'ar' ? 'دورة' : 'courses'}
+              {(otherCourses || []).length} {lang === 'ar' ? 'دورة' : 'courses'}
             </span>
           </div>
 
@@ -657,10 +657,10 @@ export const CoursesPage: React.FC = () => {
                 <div key={n} className="h-80 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 animate-pulse" />
               ))}
             </div>
-          ) : otherCourses.length === 0 ? (
+          ) : (otherCourses || []).length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-10 text-center text-slate-500 dark:text-slate-400 space-y-2">
               <p className="text-sm">
-                {otherCoursesAll.length === 0
+                {(otherCoursesAll || []).length === 0
                   ? lang === 'ar'
                     ? 'لا توجد دورات مستقلة (خارج المسار والسنة) مضافة حالياً.'
                     : 'No standalone courses outside tracks & years added yet.'
@@ -668,7 +668,7 @@ export const CoursesPage: React.FC = () => {
                   ? 'لا توجد دورات أخرى مطابقة لتصفية البحث أو السعر.'
                   : 'No other courses match the current search or price filter.'}
               </p>
-              {otherCoursesAll.length > 0 && (
+              {(otherCoursesAll || []).length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -683,7 +683,7 @@ export const CoursesPage: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {otherCourses.map((course) => renderCourseCard(course))}
+              {(otherCourses || []).map((course) => renderCourseCard(course))}
             </div>
           )}
         </section>

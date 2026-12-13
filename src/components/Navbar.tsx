@@ -711,7 +711,7 @@ export const Navbar: React.FC = () => {
                   </p>
                 </div>
               ) : (
-                notifications.map((item) => (
+                (notifications || []).map((item) => (
                   <div
                     key={item.id}
                     className={`p-4 space-y-2 transition-colors ${

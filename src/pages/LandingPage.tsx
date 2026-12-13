@@ -99,7 +99,7 @@ export const LandingPage: React.FC = () => {
         <div className="mt-12 grid grid-cols-2 lg:grid-cols-4 border border-slate-200 dark:border-slate-800 rounded-2xl bg-white dark:bg-slate-900 divide-y lg:divide-y-0 lg:divide-x rtl:lg:divide-x-reverse divide-slate-200 dark:divide-slate-800">
           <div className="p-6">
             <div className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tabular-nums">
-              {tracks.length || 3}
+              {(tracks || []).length || 3}
             </div>
             <div className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">{labels.kpiTracks}</div>
           </div>
@@ -160,7 +160,7 @@ export const LandingPage: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {tracks.map((track, idx) => {
+            {(tracks || []).map((track, idx) => {
               const title = lang === 'ar' ? track.title_ar : track.title_en;
               const desc = lang === 'ar' ? track.description_ar : track.description_en;
               const trackCount = trackCoursesAll.filter((c) => c.track_id === track.id).length;
@@ -197,7 +197,7 @@ export const LandingPage: React.FC = () => {
       </section>
 
       {/* Locked Sample Courses Preview for Unregistered Visitors */}
-      {!user && courses.length > 0 && (
+      {!user && (courses || []).length > 0 && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-12 border-t border-slate-200 dark:border-slate-800 space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
@@ -221,7 +221,7 @@ export const LandingPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
-            {courses.slice(0, 4).map((course) => {
+            {(courses || []).slice(0, 4).map((course) => {
               const title = lang === 'ar' ? course.title_ar : course.title_en;
               const desc = lang === 'ar' ? course.description_ar : course.description_en;
               return (

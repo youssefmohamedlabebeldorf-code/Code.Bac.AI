@@ -953,13 +953,13 @@ export const SettingsManager: React.FC = () => {
               <span>{lang === 'ar' ? 'نقاط الحفظ التلقائية واليدوية المحفوظة' : 'Saved Automatic & Manual Snapshots'}</span>
             </div>
 
-            {snapshots.length === 0 ? (
+            {(snapshots || []).length === 0 ? (
               <div className="text-xs text-slate-500 p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center">
                 {lang === 'ar' ? 'لا توجد نقاط حفظ مسجلة بعد.' : 'No snapshots recorded yet.'}
               </div>
             ) : (
               <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-                {snapshots.slice(0, 6).map((snap) => (
+                {(snapshots || []).slice(0, 6).map((snap) => (
                   <div
                     key={snap.filename}
                     className="p-3 bg-slate-50/50 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-3 text-xs"

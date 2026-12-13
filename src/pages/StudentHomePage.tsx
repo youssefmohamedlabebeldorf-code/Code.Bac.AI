@@ -412,15 +412,15 @@ export const StudentHomePage: React.FC = () => {
       </section>
 
       {/* Unread Admin Notifications Alert */}
-      {unreadNotifications.length > 0 && (
+      {(unreadNotifications || []).length > 0 && (
         <section className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm sm:text-base font-bold text-blue-950 dark:text-blue-100 flex items-center gap-2">
               <Bell className="w-4 h-4 text-blue-600 dark:text-blue-400" />
               <span>
                 {lang === 'ar'
-                  ? `لديك ${unreadNotifications.length} إشعار جديد من الإدارة`
-                  : `You have ${unreadNotifications.length} new notification(s)`}
+                  ? `لديك ${(unreadNotifications || []).length} إشعار جديد من الإدارة`
+                  : `You have ${(unreadNotifications || []).length} new notification(s)`}
               </span>
             </h2>
             <button
@@ -433,7 +433,7 @@ export const StudentHomePage: React.FC = () => {
             </button>
           </div>
           <div className="space-y-2.5">
-            {unreadNotifications.map((item) => (
+            {(unreadNotifications || []).map((item) => (
               <div
                 key={item.id}
                 className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-blue-200/70 dark:border-blue-900/60 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
@@ -566,10 +566,10 @@ export const StudentHomePage: React.FC = () => {
                 <div key={n} className="h-64 rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse" />
               ))}
             </div>
-          ) : enrolledCourses.length === 0 ? (
+          ) : (enrolledCourses || []).length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3">
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                {enrolledAll.length === 0
+                {(enrolledAll || []).length === 0
                   ? lang === 'ar'
                     ? 'لم تشترك في أي دورة حتى الآن. اختر دورة من القسم بالأسفل للبدء!'
                     : 'You are not enrolled in any courses yet. Pick a course below to start!'
@@ -580,7 +580,7 @@ export const StudentHomePage: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {enrolledCourses.map(renderEnrolledCard)}
+              {(enrolledCourses || []).map(renderEnrolledCard)}
             </div>
           )}
         </section>
@@ -618,10 +618,10 @@ export const StudentHomePage: React.FC = () => {
                 <div key={n} className="h-64 rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse" />
               ))}
             </div>
-          ) : yearAvailableCourses.length === 0 ? (
+          ) : (yearAvailableCourses || []).length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                {yearAvailableAll.length === 0
+                {(yearAvailableAll || []).length === 0
                   ? lang === 'ar'
                     ? 'أنت مشترك بالفعل في جميع دورات سنتك الدراسية المتاحة حالياً.'
                     : 'You are enrolled in all courses for your academic year.'
@@ -632,7 +632,7 @@ export const StudentHomePage: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {yearAvailableCourses.map(renderAvailableCard)}
+              {(yearAvailableCourses || []).map(renderAvailableCard)}
             </div>
           )}
         </section>
@@ -650,8 +650,8 @@ export const StudentHomePage: React.FC = () => {
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
                 {lang === 'ar'
-                  ? `دورات عامة مفتوحة بدون قيود سنين دراسية (${openAvailableAll.length} غير مشترك بها).`
-                  : `General courses without school-year restrictions (${openAvailableAll.length} not joined yet).`}
+                  ? `دورات عامة مفتوحة بدون قيود سنين دراسية (${(openAvailableAll || []).length} غير مشترك بها).`
+                  : `General courses without school-year restrictions (${(openAvailableAll || []).length} not joined yet).`}
               </p>
             </div>
             <button
@@ -670,7 +670,7 @@ export const StudentHomePage: React.FC = () => {
                 <div key={n} className="h-64 rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse" />
               ))}
             </div>
-          ) : openCourses.length === 0 ? (
+          ) : (openCourses || []).length === 0 ? (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
               <p className="text-sm text-slate-500 dark:text-slate-400">
                 {lang === 'ar'
@@ -680,7 +680,7 @@ export const StudentHomePage: React.FC = () => {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {openCourses.map((c) => (c.is_enrolled ? renderEnrolledCard(c) : renderAvailableCard(c)))}
+              {(openCourses || []).map((c) => (c.is_enrolled ? renderEnrolledCard(c) : renderAvailableCard(c)))}
             </div>
           )}
         </section>

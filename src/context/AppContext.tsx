@@ -72,23 +72,6 @@ const detectInitialLanguage = (): Language => {
   }
 };
 
-const getInitialCachedUser = (): UserProfile | null => {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const savedUser = localStorage.getItem('codepack_auth_user');
-      if (savedUser) {
-        const parsed = JSON.parse(savedUser);
-        if (parsed && typeof parsed.id === 'number') {
-          return parsed;
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-};
-
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [lang, setLangState] = useState<Language>(detectInitialLanguage);
 
@@ -97,7 +80,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return saved === 'dark' ? 'dark' : 'light';
   });
 
-  const [user, setUser] = useState<UserProfile | null>(getInitialCachedUser);
+  const [user, setUser] = useState<UserProfile | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(DEFAULT_SETTINGS);
   const [route, setRoute] = useState<string>(() => {

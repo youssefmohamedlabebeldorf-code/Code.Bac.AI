@@ -429,14 +429,14 @@ export const CoursesManager: React.FC = () => {
     e.preventDefault();
     if (!activeCourse) return;
     try {
-      const cleanedQuestions = lExamQuestions
-        .filter((q) => q.prompt_ar.trim() || q.prompt_en.trim())
+      const cleanedQuestions = (lExamQuestions || [])
+        .filter((q) => (q.prompt_ar || '').trim() || (q.prompt_en || '').trim())
         .map((q, idx) => ({
           order_index: idx + 1,
           question_type: q.question_type,
-          prompt_ar: q.prompt_ar.trim() || q.prompt_en.trim(),
-          prompt_en: q.prompt_en.trim() || q.prompt_ar.trim(),
-          options: q.question_type === 'mcq' ? q.options.map((o) => o.trim()).filter(Boolean) : [],
+          prompt_ar: (q.prompt_ar || '').trim() || (q.prompt_en || '').trim(),
+          prompt_en: (q.prompt_en || '').trim() || (q.prompt_ar || '').trim(),
+          options: q.question_type === 'mcq' ? (q.options || []).map((o) => o.trim()).filter(Boolean) : [],
           correct_option_index: q.correct_option_index || 0,
           model_answer: (q.model_answer || '').trim(),
           points: Math.max(1, Number(q.points) || 1),
@@ -503,11 +503,13 @@ export const CoursesManager: React.FC = () => {
       const data = await apiFetch<{ questions: LessonExamQuestion[]; submissions: LessonExamSubmission[] }>(
         `/api/admin/lessons/${lesson.id}/exam-submissions`
       );
+      const safeQuestions = Array.isArray(data?.questions) ? data.questions : [];
+      const safeSubs = Array.isArray(data?.submissions) ? data.submissions : [];
       setGradingLesson(lesson);
-      setGradingQuestions(data.questions);
-      setGradingSubs(data.submissions);
+      setGradingQuestions(safeQuestions);
+      setGradingSubs(safeSubs);
       const map: Record<number, { score: string; feedback: string }> = {};
-      for (const s of data.submissions) {
+      for (const s of safeSubs) {
         map[s.id] = {
           score: s.essay_score !== null && s.essay_score !== undefined ? String(s.essay_score) : '0',
           feedback: s.admin_feedback || '',
@@ -1016,14 +1018,14 @@ export const CoursesManager: React.FC = () => {
           <div className="h-32 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            {courses
+            {(courses || [])
               .filter((c) => {
                 const q = courseSearch.trim().toLowerCase();
                 if (!q) return true;
                 return (
-                  c.title_ar.toLowerCase().includes(q) ||
-                  c.title_en.toLowerCase().includes(q) ||
-                  c.language_tag.toLowerCase().includes(q)
+                  (c.title_ar || '').toLowerCase().includes(q) ||
+                  (c.title_en || '').toLowerCase().includes(q) ||
+                  (c.language_tag || '').toLowerCase().includes(q)
                 );
               })
               .map((c) => (
@@ -1202,7 +1204,7 @@ export const CoursesManager: React.FC = () => {
                       </button>
                       <button
                         type="button"
-                        disabled={idx === lessons.length - 1}
+                        disabled={idx === (lessons || []).length - 1}
                         onClick={() => handleMoveLesson(l.id, 'down')}
                         title={lang === 'ar' ? 'تحريك لأسفل' : 'Move Down'}
                         className="p-1.5 text-slate-400 hover:text-slate-900 dark:hover:text-white disabled:opacity-30 cursor-pointer disabled:cursor-default"
@@ -1404,7 +1406,7 @@ export const CoursesManager: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                     <CheckSquare className="w-4 h-4 text-blue-600" />
-                    <span>{lang === 'ar' ? `امتحان الدرس (${lExamQuestions.length} سؤال)` : `Lesson Exam (${lExamQuestions.length} Questions)`}</span>
+                    <span>{lang === 'ar' ? `امتحان الدرس (${(lExamQuestions || []).length} سؤال)` : `Lesson Exam (${(lExamQuestions || []).length} Questions)`}</span>
                   </span>
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -1426,7 +1428,7 @@ export const CoursesManager: React.FC = () => {
                   </div>
                 </div>
 
-                {lExamQuestions.map((q, qIdx) => (
+                {(lExamQuestions || []).map((q, qIdx) => (
                   <div key={qIdx} className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
@@ -1473,7 +1475,7 @@ export const CoursesManager: React.FC = () => {
                         <div className="text-[11px] text-slate-500">
                           {lang === 'ar' ? 'الاختيارات (حدد الاختيار الصحيح):' : 'Options (select correct answer):'}
                         </div>
-                        {q.options.map((opt, optIdx) => (
+                        {(q.options || []).map((opt, optIdx) => (
                           <div key={optIdx} className="flex items-center gap-2">
                             <input
                               type="radio"
@@ -1591,7 +1593,7 @@ export const CoursesManager: React.FC = () => {
                 {editingLessonId && (
                   <button
                     type="button"
-                    onClick={() => resetLessonForm(lessons.length + 1)}
+                    onClick={() => resetLessonForm((lessons || []).length + 1)}
                     className="px-3 py-2 text-xs text-slate-500 cursor-pointer"
                   >
                     {lang === 'ar' ? 'جديد' : 'New'}
@@ -1627,13 +1629,13 @@ export const CoursesManager: React.FC = () => {
               </button>
             </div>
 
-            {gradingSubs.length === 0 ? (
+            {(gradingSubs || []).length === 0 ? (
               <p className="text-sm text-slate-500 text-center py-8">
                 {lang === 'ar' ? 'لم يقم أي طالب بتسليم الامتحان بعد.' : 'No student submissions yet.'}
               </p>
             ) : (
               <div className="space-y-4">
-                {gradingSubs.map((sub) => {
+                {(gradingSubs || []).map((sub) => {
                   const gradeState = gradeInputs[sub.id] || { score: '0', feedback: '' };
                   return (
                     <div key={sub.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
@@ -1657,7 +1659,7 @@ export const CoursesManager: React.FC = () => {
                       </div>
 
                       <div className="space-y-2">
-                        {gradingQuestions.map((q, qIdx) => {
+                        {(gradingQuestions || []).map((q, qIdx) => {
                           const qKey = String(q.id || q.order_index);
                           const ans = sub.answers[qKey];
                           if (q.question_type === 'mcq') {

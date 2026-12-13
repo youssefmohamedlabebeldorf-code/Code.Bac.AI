@@ -233,7 +233,7 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
     }
   };
 
-  const myCourses = courses.filter((c) => c.is_enrolled);
+  const myCourses = (courses || []).filter((c) => c.is_enrolled);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-10 space-y-8">
@@ -605,7 +605,7 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
             </h2>
             {loading ? (
               <div className="h-44 rounded-2xl bg-slate-100 dark:bg-slate-900 animate-pulse" />
-            ) : myCourses.length === 0 ? (
+            ) : (myCourses || []).length === 0 ? (
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-3">
                 <p className="text-sm text-slate-500 dark:text-slate-400">
                   {lang === 'ar' ? 'لم تشترك في أي دورة بعد.' : 'You are not enrolled in any courses yet.'}
@@ -620,12 +620,12 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {myCourses.map((course) => {
+                {(myCourses || []).map((course) => {
                   const title = lang === 'ar' ? course.title_ar : course.title_en;
                   const total = course.lessons_count || 0;
                   const comp = course.completed_lessons || 0;
                   const pct = total > 0 ? Math.round((comp / total) * 100) : 0;
-                  const hasCert = certificates.some((c) => c.course_id === course.id);
+                  const hasCert = (certificates || []).some((c) => c.course_id === course.id);
                   return (
                     <div
                       key={course.id}
@@ -708,14 +708,14 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
           </section>
 
           {/* Earned & Admin-Issued Certificates */}
-          {certificates.length > 0 && (
+          {(certificates || []).length > 0 && (
             <section className="space-y-4">
               <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
                 <Award className="w-5 h-5 text-amber-600" />
                 <span>{lang === 'ar' ? 'شهاداتي المعتمدة' : 'My Official Certificates'}</span>
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {certificates.map((cert) => (
+                {(certificates || []).map((cert) => (
                   <div
                     key={cert.id}
                     className="rounded-2xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/40 dark:bg-amber-950/20 p-5 flex flex-col justify-between gap-4"
@@ -744,7 +744,7 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
           )}
 
           {/* Payment Requests History */}
-          {payments.length > 0 && (
+          {(payments || []).length > 0 && (
             <section className="space-y-4">
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 {lang === 'ar' ? 'سجل طلبات الاشتراك والدفع' : 'Subscription & Payment Requests'}
@@ -760,7 +760,7 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {payments.map((p) => (
+                    {(payments || []).map((p) => (
                       <tr key={p.id}>
                         <td className="p-4 font-medium text-slate-900 dark:text-white">
                           {lang === 'ar' ? p.course_title_ar : p.course_title_en}

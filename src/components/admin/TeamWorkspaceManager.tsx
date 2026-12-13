@@ -291,7 +291,7 @@ export const TeamWorkspaceManager: React.FC<TeamWorkspaceManagerProps> = ({
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatMessages.length, activePeer]);
+  }, [(chatMessages || []).length, activePeer]);
 
   const otherStaff = useMemo(() => {
     const base = staffList.filter((s) => s.id !== user?.id);
@@ -759,7 +759,7 @@ export const TeamWorkspaceManager: React.FC<TeamWorkspaceManagerProps> = ({
                   </>
                 )}
 
-                {isManager && chatMessages.length > 0 && (
+                {isManager && (chatMessages || []).length > 0 && (
                   confirmClearPeer ? (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
@@ -962,7 +962,7 @@ export const TeamWorkspaceManager: React.FC<TeamWorkspaceManagerProps> = ({
                   className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
                 >
                   <option value="all">{lang === 'ar' ? 'كل المشرفين' : 'All staff'}</option>
-                  {staffList.map((s) => (
+                  {(staffList || []).map((s) => (
                     <option key={s.id} value={String(s.id)}>
                       {s.full_name}
                     </option>
@@ -1023,7 +1023,7 @@ export const TeamWorkspaceManager: React.FC<TeamWorkspaceManagerProps> = ({
                     onChange={(e) => setTAssignee(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm"
                   >
-                    {staffList.map((s) => (
+                    {(staffList || []).map((s) => (
                       <option key={s.id} value={String(s.id)}>
                         {s.full_name} (@{s.username})
                       </option>

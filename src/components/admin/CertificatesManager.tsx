@@ -445,7 +445,7 @@ export const CertificatesManager: React.FC = () => {
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
-            {lang === 'ar' ? `سجل الشهادات المصدرة (${certificates.length})` : `Issued Certificates (${certificates.length})`}
+            {lang === 'ar' ? `سجل الشهادات المصدرة (${(certificates || []).length})` : `Issued Certificates (${(certificates || []).length})`}
           </h3>
           <div className="relative w-full sm:w-72">
             <Search className="w-4 h-4 text-slate-400 absolute start-3 top-2.5" />
@@ -460,7 +460,7 @@ export const CertificatesManager: React.FC = () => {
         </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
-          {filteredCerts.length === 0 ? (
+          {(filteredCerts || []).length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500">
               {lang === 'ar' ? 'لا توجد شهادات مصدرة حتى الآن.' : 'No certificates issued yet.'}
             </div>

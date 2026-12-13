@@ -89,8 +89,8 @@ export const PaymentsManager: React.FC = () => {
     }
   };
 
-  const pendingCount = payments.filter((p) => p.status === 'pending').length;
-  const filtered = filter === 'all' ? payments : payments.filter((p) => p.status === filter);
+  const pendingCount = (payments || []).filter((p) => p.status === 'pending').length;
+  const filtered = filter === 'all' ? (payments || []) : (payments || []).filter((p) => p.status === filter);
 
   return (
     <div className="space-y-6">
@@ -109,7 +109,7 @@ export const PaymentsManager: React.FC = () => {
             </p>
           </div>
 
-          {!confirmClearIncome && (income.totalCount > 0 || payments.some((p) => p.status !== 'pending')) && (
+          {!confirmClearIncome && (income.totalCount > 0 || (payments || []).some((p) => p.status !== 'pending')) && (
             <button
               type="button"
               onClick={() => setConfirmClearIncome(true)}
@@ -264,7 +264,7 @@ export const PaymentsManager: React.FC = () => {
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {(filtered || []).length === 0 ? (
           <p className="text-sm text-slate-500 py-8 text-center">
             {lang === 'ar' ? 'لا توجد طلبات دفع في هذا القسم.' : 'No payment requests found.'}
           </p>
@@ -281,7 +281,7 @@ export const PaymentsManager: React.FC = () => {
                 </tr>
               </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filtered.map((p) => (
+              {(filtered || []).map((p) => (
                 <tr key={p.id}>
                   <td className="p-3.5">
                     <div className="font-semibold text-slate-900 dark:text-white">{p.student_name}</div>

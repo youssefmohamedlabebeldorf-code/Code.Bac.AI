@@ -275,7 +275,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length, selectedThreadId]);
+  }, [(messages || []).length, selectedThreadId]);
 
   const activeThread = useMemo(
     () => threads.find((t) => t.id === selectedThreadId) || null,
@@ -579,7 +579,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
                   ? 'الإدارة وأي مشرف لديه صلاحية الدعم (افتراضي عام)'
                   : 'Admin & Any Authorized Staff'}
               </option>
-              {staffList.map((s) => (
+              {(staffList || []).map((s) => (
                 <option key={s.id} value={String(s.id)}>
                   {s.full_name} (@{s.username}) —{' '}
                   {s.role === 'super_admin'
@@ -689,13 +689,13 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
 
           {loadingAudit ? (
             <div className="h-40 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
-          ) : filteredAuditLogs.length === 0 ? (
+          ) : (filteredAuditLogs || []).length === 0 ? (
             <p className="text-xs text-slate-500 py-8 text-center">
               {lang === 'ar' ? 'لا توجد أنشطة مسجلة بعد.' : 'No recorded activities yet.'}
             </p>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[520px] overflow-y-auto">
-              {filteredAuditLogs.map((log) => (
+              {(filteredAuditLogs || []).map((log) => (
                 <div key={log.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                   <div className="space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -768,12 +768,12 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
                     className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs"
                   />
                   <div className="max-h-44 overflow-y-auto divide-y divide-blue-100 dark:divide-blue-900/50 rounded-lg border border-blue-100 dark:border-blue-900 bg-white dark:bg-slate-900">
-                    {filteredPickerStudents.length === 0 ? (
+                    {(filteredPickerStudents || []).length === 0 ? (
                       <div className="p-3 text-center text-[11px] text-slate-500">
                         {lang === 'ar' ? 'لا يوجد طلاب مطابقون' : 'No matching students'}
                       </div>
                     ) : (
-                      filteredPickerStudents.map((stu) => (
+                      (filteredPickerStudents || []).map((stu) => (
                         <button
                           key={stu.id}
                           type="button"
@@ -853,7 +853,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
                 >
                   <option value="all">{lang === 'ar' ? 'كل المسؤولين' : 'All assignees'}</option>
                   <option value="unassigned">{lang === 'ar' ? 'غير معيّنة (عام)' : 'Unassigned'}</option>
-                  {staffList.map((s) => (
+                  {(staffList || []).map((s) => (
                     <option key={s.id} value={String(s.id)}>
                       {s.full_name}
                     </option>
@@ -1014,7 +1014,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
                         <option value="">
                           {lang === 'ar' ? 'توجيه: الإدارة / أي مشرف' : 'Route: All Staff'}
                         </option>
-                        {staffList.map((s) => (
+                        {(staffList || []).map((s) => (
                           <option key={s.id} value={String(s.id)}>
                             {lang === 'ar' ? `يرد عليه: ${s.full_name}` : `Assign: ${s.full_name}`}
                           </option>

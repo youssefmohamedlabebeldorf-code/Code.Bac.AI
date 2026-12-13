@@ -602,7 +602,7 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
 
                       {/* Per-Question Review */}
                       <div className="space-y-3">
-                        {examQuestions.map((q, qIdx) => {
+                        {(examQuestions || []).map((q, qIdx) => {
                           const qKey = String(q.id || q.order_index);
                           const chosen = submission.answers[qKey];
                           const prompt = lang === 'ar' ? q.prompt_ar : (q.prompt_en || q.prompt_ar);
@@ -614,7 +614,7 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
                               </div>
                               {q.question_type === 'mcq' ? (
                                 <div className="space-y-1.5">
-                                  {q.options.map((opt, optIdx) => {
+                                  {(q.options || []).map((opt, optIdx) => {
                                     const isChosen = Number(chosen) === optIdx;
                                     const isCorrect = q.correct_option_index === optIdx;
                                     return (
@@ -653,7 +653,7 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
                     </div>
                   ) : (
                     <form onSubmit={handleSubmitExam} className="space-y-4">
-                      {examQuestions.map((q, qIdx) => {
+                      {(examQuestions || []).map((q, qIdx) => {
                         const qKey = String(q.id || q.order_index);
                         const prompt = lang === 'ar' ? q.prompt_ar : (q.prompt_en || q.prompt_ar);
                         return (
@@ -667,7 +667,7 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
 
                             {q.question_type === 'mcq' ? (
                               <div className="space-y-1.5">
-                                {q.options.map((opt, optIdx) => (
+                                {(q.options || []).map((opt, optIdx) => (
                                   <label
                                     key={optIdx}
                                     className="flex items-center gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 text-xs sm:text-sm text-slate-800 dark:text-slate-200 cursor-pointer"

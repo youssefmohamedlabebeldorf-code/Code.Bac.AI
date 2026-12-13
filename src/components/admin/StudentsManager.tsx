@@ -195,7 +195,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
         method: 'DELETE',
         body: JSON.stringify({ deletion_note: deleteNoteInput.trim() }),
       });
-      notify(lang === 'ar' ? 'تم نقل الطالب إلى المحذوفات لمدة 15 يوماً' : 'Student moved to deleted accounts (15-day retention)', 'success');
+      notify(lang === 'ar' ? 'تم حذف الطالب نهائياً من قاعدة البيانات' : 'Student permanently deleted from database', 'success');
       setDeleteTarget(null);
       setDeleteNoteInput('');
       loadData();
@@ -388,15 +388,15 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
   return (
     <div className="space-y-6">
       {/* Pending Student Password Reset Requests */}
-      {resetRequests.length > 0 && (
+      {(resetRequests || []).length > 0 && (
         <div className="rounded-2xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-5 space-y-3">
           <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
             {lang === 'ar'
-              ? `طلبات استعادة كلمة مرور الطلاب (${resetRequests.length})`
-              : `Student Password Reset Requests (${resetRequests.length})`}
+              ? `طلبات استعادة كلمة مرور الطلاب (${(resetRequests || []).length})`
+              : `Student Password Reset Requests (${(resetRequests || []).length})`}
           </h3>
           <div className="space-y-2.5">
-            {resetRequests.map((reqItem) => (
+            {(resetRequests || []).map((reqItem) => (
               <div
                 key={reqItem.id}
                 className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-800/60 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
@@ -497,7 +497,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {lang === 'ar' ? `الطلاب النشطون (${students.length})` : `Active (${students.length})`}
+              {lang === 'ar' ? `الطلاب النشطون (${(students || []).length})` : `Active (${(students || []).length})`}
             </button>
             <button
               type="button"
@@ -508,7 +508,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {lang === 'ar' ? `بانتظار الموافقة (${pendingStudents.length})` : `Pending (${pendingStudents.length})`}
+              {lang === 'ar' ? `بانتظار الموافقة (${(pendingStudents || []).length})` : `Pending (${(pendingStudents || []).length})`}
             </button>
             <button
               type="button"
@@ -519,7 +519,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {lang === 'ar' ? `محذوفون — مهلة 15 يوم (${deletedStudents.length})` : `Deleted — 15d Hold (${deletedStudents.length})`}
+              {lang === 'ar' ? `محذوفون (${(deletedStudents || []).length})` : `Deleted (${(deletedStudents || []).length})`}
             </button>
           </div>
         </div>
@@ -617,7 +617,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {filtered.map((stu) => {
+              {(filtered || []).map((stu) => {
                 const isRevealed = revealedIds.has(stu.id);
                 return (
                   <tr key={stu.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
@@ -865,7 +865,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                               setDeleteTarget(stu);
                               setDeleteNoteInput('');
                             }}
-                            title={lang === 'ar' ? 'نقل للمحذوفات مع ملاحظة (15 يوم)' : 'Soft Delete with Note (15d)'}
+                            title={lang === 'ar' ? 'حذف الطالب نهائياً من قاعدة البيانات' : 'Permanently delete student'}
                             className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-rose-600 cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -910,7 +910,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
           </button>
         </div>
 
-        {sentBatches.length === 0 ? (
+        {(sentBatches || []).length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {lang === 'ar'
               ? 'لم يتم إرسال أي رسائل لإشعارات الطلاب حتى الآن.'
@@ -918,7 +918,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
-            {sentBatches.map((b) => (
+            {(sentBatches || []).map((b) => (
               <div key={b.batch_id} className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -1019,17 +1019,17 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
           >
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {lang === 'ar' ? `حذف حساب الطالب: ${deleteTarget.full_name}` : `Delete Student: ${deleteTarget.full_name}`}
+                {lang === 'ar' ? `حذف حساب الطالب نهائياً: ${deleteTarget.full_name}` : `Permanently Delete Student: ${deleteTarget.full_name}`}
               </h3>
               <p className="text-xs text-slate-500 mt-1">
                 {lang === 'ar'
-                  ? 'سيبقى الحساب محفوظاً لمدة 15 يوماً ويمكنك استعادته لاحقاً. يمكنك كتابة ملاحظة يراها الطالب فوراً عند محاولة تسجيل الدخول.'
-                  : 'Account is retained for 15 days and can be restored anytime. Add a note shown first to the student if they sign in.'}
+                  ? 'سيتم حذف حساب الطالب وجميع بياناته نهائياً من قاعدة البيانات ولن يعود بعد التحديث.'
+                  : 'This permanently deletes the student account and all associated records from Supabase.'}
               </p>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5">
-                {lang === 'ar' ? 'ملاحظة للطالب (تظهر له أول ما يدخل — اختياري)' : 'Note for Student (shown first on login — optional)'}
+                {lang === 'ar' ? 'سبب الحذف (اختياري للسجل)' : 'Deletion reason (optional)'}
               </label>
               <textarea
                 rows={3}
@@ -1038,8 +1038,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                 onChange={(e) => setDeleteNoteInput(e.target.value)}
                 placeholder={
                   lang === 'ar'
-                    ? 'مثال: تم تعليق الحساب لحين مراجعة الإدارة أو تواصل معنا على واتساب...'
-                    : 'e.g. Account temporarily deleted — please contact support on WhatsApp...'
+                    ? 'اكتب سبب الحذف (اختياري)...'
+                    : 'Optional note...'
                 }
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
               />
@@ -1059,7 +1059,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
               >
-                {lang === 'ar' ? 'نقل للمحذوفات وحفظ الملاحظة' : 'Delete & Save Note'}
+                {lang === 'ar' ? 'تأكيد الحذف النهائي' : 'Confirm Permanent Delete'}
               </button>
             </div>
           </form>
@@ -1269,7 +1269,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                   onChange={(e) => setNotifStudentId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
                 >
-                  {students.map((s) => (
+                  {(students || []).map((s) => (
                     <option key={s.id} value={String(s.id)}>
                       {s.full_name} ({s.phone || s.email})
                     </option>
@@ -1306,7 +1306,7 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                   onChange={(e) => setNotifCourseId(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
                 >
-                  {courses.map((c) => (
+                  {(courses || []).map((c) => (
                     <option key={c.id} value={String(c.id)}>
                       {lang === 'ar' ? c.title_ar : c.title_en}
                     </option>
@@ -1318,8 +1318,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
             {notifTargetType === 'all' && (
               <div className="px-3.5 py-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200/70 dark:border-blue-900/60 text-xs text-blue-800 dark:text-blue-200">
                 {lang === 'ar'
-                  ? `سيصل الإشعار إلى جميع الطلاب النشطين المعتمدين (${students.length} طالب).`
-                  : `Will notify all approved active students (${students.length}).`}
+                  ? `سيصل الإشعار إلى جميع الطلاب النشطين المعتمدين (${(students || []).length} طالب).`
+                  : `Will notify all approved active students (${(students || []).length}).`}
               </div>
             )}
 
