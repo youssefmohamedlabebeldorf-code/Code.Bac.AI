@@ -84,7 +84,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authLoading, setAuthLoading] = useState(true);
   const [platformSettings, setPlatformSettings] = useState<PlatformSettings>(DEFAULT_SETTINGS);
   const [route, setRoute] = useState<string>(() => {
+    const pathnameClean = window.location.pathname.replace(/\/+$/, '');
+    if (pathnameClean === '/reset-password') {
+      return '/reset-password';
+    }
     const hash = window.location.hash.replace(/^#/, '');
+    if (hash.includes('type=recovery') || hash.includes('access_token=')) {
+      return '/reset-password';
+    }
     return hash || '/';
   });
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -172,10 +179,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     const onHashChange = () => {
+      const pathnameClean = window.location.pathname.replace(/\/+$/, '');
       const h = window.location.hash.replace(/^#/, '');
+      if (pathnameClean === '/reset-password' && (!h || !h.startsWith('/'))) {
+        setRoute('/reset-password');
+        return;
+      }
+      if (h.includes('type=recovery') || h.includes('access_token=')) {
+        setRoute('/reset-password');
+        return;
+      }
       setRoute(h || '/');
     };
-    if (!window.location.hash) {
+    const pathnameClean = window.location.pathname.replace(/\/+$/, '');
+    const currentHash = window.location.hash;
+    const hasAuthParams =
+      currentHash.includes('access_token=') ||
+      currentHash.includes('type=recovery') ||
+      currentHash.includes('error=');
+    if (!currentHash && pathnameClean !== '/reset-password' && !hasAuthParams) {
       window.location.hash = '#/';
     }
     window.addEventListener('hashchange', onHashChange);
@@ -184,7 +206,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const navigate = useCallback((path: string) => {
     const clean = path.startsWith('/') ? path : `/${path}`;
-    if (window.location.hash !== `#${clean}`) {
+    if (window.location.pathname !== '/' && clean !== '/reset-password') {
+      window.history.replaceState(null, '', `/#${clean}`);
+    } else if (window.location.hash !== `#${clean}`) {
       window.location.hash = `#${clean}`;
     }
     setRoute(clean);

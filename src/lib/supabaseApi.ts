@@ -7,8 +7,20 @@ import {
   sbSelect,
   sbUpdate,
   sbUpsert,
+  supabase,
   verifyPassword,
 } from './supabaseClient.ts';
+
+export async function syncResetPasswordToPublicUsers(email: string, newPassword: string): Promise<void> {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !newPassword) return;
+  try {
+    const newHash = await hashPassword(newPassword);
+    await sbUpdate('users', { email: `eq.${cleanEmail}` }, { password_hash: newHash });
+  } catch {
+    // Non-fatal sync fallback; login also checks Supabase Auth if needed
+  }
+}
 import type {
   AdminStudentRecord,
   Course,
@@ -543,7 +555,24 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         String(u.username || '').toLowerCase() === identifier ||
         (digits.length >= 8 && String(u.phone || '').replace(/\D+/g, '') === digits)
     );
-    if (!match || !(await verifyPassword(password, match.password_hash))) {
+    let passwordValid = Boolean(match && (await verifyPassword(password, match.password_hash)));
+    if (!passwordValid && match && match.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(match.email))) {
+      try {
+        const { data: sbAuthData, error: sbAuthErr } = await supabase.auth.signInWithPassword({
+          email: String(match.email).trim().toLowerCase(),
+          password,
+        });
+        if (!sbAuthErr && sbAuthData?.user) {
+          passwordValid = true;
+          const syncedHash = await hashPassword(password);
+          await sbUpdate('users', { id: `eq.${match.id}` }, { password_hash: syncedHash }).catch(() => {});
+          await supabase.auth.signOut().catch(() => {});
+        }
+      } catch {
+        // ignore fallback auth error
+      }
+    }
+    if (!match || !passwordValid) {
       throw new Error('بيانات الدخول غير صحيحة');
     }
     if (match.is_blocked) throw new Error('تم حظر هذا الحساب من قبل الإدارة');
@@ -565,7 +594,24 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       (u: any) =>
         String(u.username || '').toLowerCase() === username || String(u.email || '').toLowerCase() === username
     );
-    if (!match || !(await verifyPassword(password, match.password_hash))) {
+    let adminPassValid = Boolean(match && (await verifyPassword(password, match.password_hash)));
+    if (!adminPassValid && match && match.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(match.email))) {
+      try {
+        const { data: sbAuthData, error: sbAuthErr } = await supabase.auth.signInWithPassword({
+          email: String(match.email).trim().toLowerCase(),
+          password,
+        });
+        if (!sbAuthErr && sbAuthData?.user) {
+          adminPassValid = true;
+          const syncedHash = await hashPassword(password);
+          await sbUpdate('users', { id: `eq.${match.id}` }, { password_hash: syncedHash }).catch(() => {});
+          await supabase.auth.signOut().catch(() => {});
+        }
+      } catch {
+        // ignore fallback auth error
+      }
+    }
+    if (!match || !adminPassValid) {
       throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
     }
     if (match.is_blocked) throw new Error('تم حظر هذا الحساب');
@@ -612,6 +658,16 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     });
     const created = inserted[0];
     const user = formatUserRow(created);
+
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length >= 6) {
+      supabase.auth
+        .signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName, role: 'student' } },
+        })
+        .catch(() => {});
+    }
 
     await sbInsert('admin_notifications', {
       type: needsApproval ? 'student_approval_required' : 'student_registered',
@@ -663,6 +719,15 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       approval_status: 'approved',
     });
     const created = formatUserRow(inserted[0]);
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && password.length >= 6) {
+      supabase.auth
+        .signUp({
+          email,
+          password,
+          options: { data: { full_name: fullName, role: 'supervisor' } },
+        })
+        .catch(() => {});
+    }
     await sbUpdate('supervisor_passcodes', { id: `eq.${pc.id}` }, { usage_count: Number(pc.usage_count || 0) + 1 }).catch(() => {});
     const token = await createSupabaseSession(created.id);
     return { user: created, token } as T;

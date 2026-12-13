@@ -1,3 +1,5 @@
+import { createClient } from '@supabase/supabase-js';
+
 const RAW_URL =
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_URL) ||
   'https://woxwpxwtftpelbskmuug.supabase.co/rest/v1/';
@@ -6,6 +8,12 @@ const RAW_KEY =
   (typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SUPABASE_ANON_KEY) ||
   'sb_publishable_R7IOk-rl5pYJlhXwyqK-Gw_IzekhR4V';
 
+function normalizeProjectUrl(raw: string): string {
+  const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'https://woxwpxwtftpelbskmuug.supabase.co';
+  return trimmed.replace(/\/rest\/v1$/i, '');
+}
+
 function normalizeRestBaseUrl(raw: string): string {
   const trimmed = String(raw || '').trim().replace(/\/+$/, '');
   if (!trimmed) return 'https://woxwpxwtftpelbskmuug.supabase.co/rest/v1';
@@ -13,8 +21,17 @@ function normalizeRestBaseUrl(raw: string): string {
   return `${trimmed}/rest/v1`;
 }
 
+export const SUPABASE_URL = normalizeProjectUrl(RAW_URL);
 export const SUPABASE_REST_URL = normalizeRestBaseUrl(RAW_URL);
 export const SUPABASE_ANON_KEY = String(RAW_KEY || '').trim();
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    detectSessionInUrl: true,
+    persistSession: true,
+    autoRefreshToken: true,
+  },
+});
 
 export class SupabaseSchemaMissingError extends Error {
   code = 'PGRST205';

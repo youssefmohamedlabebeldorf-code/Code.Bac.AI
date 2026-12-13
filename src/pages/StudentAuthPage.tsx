@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, CheckCircle2, AlertCircle, MessageCircle, Send } from 'lucide-react';
+import { Eye, EyeOff, CheckCircle2, AlertCircle, MessageCircle, Send, Mail } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { t } from '../lib/i18n.ts';
 import { apiFetch } from '../lib/api.ts';
+import { supabase } from '../lib/supabaseClient.ts';
 import type { EducationSystem, AcademicYear, UserProfile } from '../types.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 
@@ -45,8 +46,9 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
   const [loginPassword, setLoginPassword] = useState('');
 
   // Forgot password state
-  const [forgotMethod, setForgotMethod] = useState<'verify' | 'request'>('verify');
+  const [forgotMethod, setForgotMethod] = useState<'email' | 'verify' | 'request'>('email');
   const [forgotEmail, setForgotEmail] = useState('');
+  const [emailResetSent, setEmailResetSent] = useState(false);
   const [forgotBirthDay, setForgotBirthDay] = useState('15');
   const [forgotBirthMonth, setForgotBirthMonth] = useState('06');
   const [forgotBirthYear, setForgotBirthYear] = useState('2009');
@@ -235,6 +237,46 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
       setErrorCode(err.code || null);
       setDeletedPurgeAt(err.purge_at || null);
       setDeletionNote(err.deletion_note || '');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendResetEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setEmailResetSent(false);
+    const trimmedEmail = forgotEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError(
+        lang === 'ar'
+          ? 'يرجى إدخال بريد إلكتروني صحيح.'
+          : 'Please enter a valid email address.'
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: window.location.origin + '/reset-password',
+      });
+      if (resetError) {
+        throw resetError;
+      }
+      setEmailResetSent(true);
+      notify(
+        lang === 'ar'
+          ? 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.'
+          : 'Password recovery link has been sent to your email.',
+        'success'
+      );
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          (lang === 'ar'
+            ? 'حدث خطأ أثناء إرسال رابط الاستعادة. تأكد من البريد الإلكتروني وحاول مجدداً.'
+            : 'Failed to send reset link. Please verify your email and try again.')
+      );
     } finally {
       setLoading(false);
     }
@@ -446,9 +488,11 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
                   type="button"
                   onClick={() => {
                     setError('');
-                    setForgotEmail(loginEmail);
+                    setForgotEmail(loginEmail.includes('@') ? loginEmail : '');
                     setResetToken('');
+                    setEmailResetSent(false);
                     setReqSent(false);
+                    setForgotMethod('email');
                     setMode('forgot');
                   }}
                   className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
@@ -488,12 +532,12 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {lang === 'ar' ? 'استعادة كلمة مرور الطالب' : 'Student Password Recovery'}
+                  {lang === 'ar' ? 'استعادة كلمة المرور' : 'Password Recovery'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {lang === 'ar'
-                    ? 'تحقق ببياناتك المسجلة للتغيير الفوري، أو أرسل طلباً للإدارة.'
-                    : 'Verify with your registered details for instant reset, or request admin assistance.'}
+                    ? 'أدخل بريدك الإلكتروني لإرسال رابط استعادة كلمة المرور، أو اختر إحدى الطرق البديلة.'
+                    : 'Enter your email to receive a password reset link, or choose an alternative method.'}
                 </p>
               </div>
               <button
@@ -509,20 +553,34 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
             </div>
 
             {!resetToken && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMethod('email');
+                    setError('');
+                  }}
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
+                    forgotMethod === 'email'
+                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {lang === 'ar' ? 'رابط البريد' : 'Email Link'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     setForgotMethod('verify');
                     setError('');
                   }}
-                  className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                     forgotMethod === 'verify'
                       ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  {lang === 'ar' ? 'تغيير فوري بالتحقق' : 'Instant Verification'}
+                  {lang === 'ar' ? 'تحقق فوري' : 'Instant Verify'}
                 </button>
                 <button
                   type="button"
@@ -530,13 +588,13 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
                     setForgotMethod('request');
                     setError('');
                   }}
-                  className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer ${
+                  className={`py-2 px-2.5 rounded-xl border text-xs font-semibold cursor-pointer ${
                     forgotMethod === 'request'
                       ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                       : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
                   }`}
                 >
-                  {lang === 'ar' ? 'إرسال طلب للإدارة' : 'Request Admin Reset'}
+                  {lang === 'ar' ? 'طلب الإدارة' : 'Ask Admin'}
                 </button>
               </div>
             )}
@@ -584,6 +642,77 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
                   {loading ? '...' : (lang === 'ar' ? 'حفظ كلمة المرور الجديدة' : 'Save New Password')}
                 </button>
               </form>
+            ) : forgotMethod === 'email' ? (
+              emailResetSent ? (
+                <div className="p-5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-3 text-center">
+                  <div className="w-11 h-11 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                    {lang === 'ar'
+                      ? 'تم إرسال رابط استعادة كلمة المرور!'
+                      : 'Password Reset Link Sent!'}
+                  </div>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                    {lang === 'ar'
+                      ? `تم إرسال رابط الاستعادة إلى بريدك الإلكتروني (${forgotEmail}). يرجى فتح الرسالة والضغط على الرابط لتعيين كلمة مرور جديدة.`
+                      : `We have sent a password recovery link to ${forgotEmail}. Please check your inbox and click the link to set a new password.`}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmailResetSent(false);
+                        setError('');
+                      }}
+                      className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'إرسال لبريد آخر' : 'Try Another Email'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setError('');
+                        setMode('login');
+                      }}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'العودة لتسجيل الدخول' : 'Back to Sign In'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSendResetEmail} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {lang === 'ar' ? 'البريد الإلكتروني المسجل' : 'Registered Email Address'}
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute start-3.5 top-3" />
+                      <input
+                        type="email"
+                        required
+                        dir="ltr"
+                        value={forgotEmail}
+                        onChange={(e) => setForgotEmail(e.target.value)}
+                        placeholder="name@example.com"
+                        className="w-full ps-10 pe-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    {loading
+                      ? '...'
+                      : lang === 'ar'
+                      ? 'إرسال رابط استعادة كلمة المرور'
+                      : 'Send Password Reset Link'}
+                  </button>
+                </form>
+              )
             ) : forgotMethod === 'verify' ? (
               <form onSubmit={handleStudentVerify} className="space-y-4">
                 <div>

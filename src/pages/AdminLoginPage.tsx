@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { KeyRound, Eye, EyeOff, Mail } from 'lucide-react';
+import { KeyRound, Eye, EyeOff, Mail, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { t } from '../lib/i18n.ts';
 import { apiFetch } from '../lib/api.ts';
+import { supabase } from '../lib/supabaseClient.ts';
 import type { UserProfile } from '../types.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 
@@ -24,9 +25,10 @@ export const AdminLoginPage: React.FC = () => {
   const [supPassword, setSupPassword] = useState('');
   const [supPasscode, setSupPasscode] = useState('');
 
-  // Forgot Password for Supervisors (Gmail 6-digit OTP default + Passcode + Admin request)
-  const [forgotMethod, setForgotMethod] = useState<'gmail_otp' | 'verify' | 'request'>('gmail_otp');
+  // Forgot Password for Supervisors (Supabase Email Reset Link + Gmail 6-digit OTP + Passcode + Admin request)
+  const [forgotMethod, setForgotMethod] = useState<'supabase_email' | 'gmail_otp' | 'verify' | 'request'>('supabase_email');
   const [gmailEmail, setGmailEmail] = useState('');
+  const [emailResetSent, setEmailResetSent] = useState(false);
   const [otpSent, setOtpSent] = useState(false);
   const [otpDelivery, setOtpDelivery] = useState<'email' | 'console'>('console');
   const [otpCode, setOtpCode] = useState('');
@@ -84,6 +86,42 @@ export const AdminLoginPage: React.FC = () => {
       navigate('/admin');
     } catch (err: any) {
       setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSendSupabaseReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setEmailResetSent(false);
+    const trimmedEmail = gmailEmail.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError(
+        lang === 'ar' ? 'يرجى إدخال بريد إلكتروني صحيح.' : 'Please enter a valid email address.'
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
+        redirectTo: window.location.origin + '/reset-password',
+      });
+      if (resetError) throw resetError;
+      setEmailResetSent(true);
+      notify(
+        lang === 'ar'
+          ? 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.'
+          : 'Password reset link has been sent to your email.',
+        'success'
+      );
+    } catch (err: any) {
+      setError(
+        err?.message ||
+          (lang === 'ar'
+            ? 'تعذر إرسال رابط الاستعادة. يرجى التحقق من البريد والمحاولة مجدداً.'
+            : 'Failed to send password reset link.')
+      );
     } finally {
       setLoading(false);
     }
@@ -297,10 +335,11 @@ export const AdminLoginPage: React.FC = () => {
                     if (username.includes('@')) setGmailEmail(username);
                     setForgotId(username);
                     setResetToken('');
+                    setEmailResetSent(false);
                     setOtpSent(false);
                     setOtpCode('');
                     setReqSent(false);
-                    setForgotMethod('gmail_otp');
+                    setForgotMethod('supabase_email');
                     setTab('forgot');
                   }}
                   className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
@@ -361,7 +400,21 @@ export const AdminLoginPage: React.FC = () => {
             </div>
 
             {!resetToken && (
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotMethod('supabase_email');
+                    setError('');
+                  }}
+                  className={`py-2 px-2 rounded-xl border text-[11px] sm:text-xs font-semibold cursor-pointer ${
+                    forgotMethod === 'supabase_email'
+                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {lang === 'ar' ? 'رابط البريد' : 'Email Link'}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -450,6 +503,63 @@ export const AdminLoginPage: React.FC = () => {
                   {loading ? '...' : (lang === 'ar' ? 'حفظ كلمة المرور' : 'Save Password')}
                 </button>
               </form>
+            ) : forgotMethod === 'supabase_email' ? (
+              emailResetSent ? (
+                <div className="p-5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-3 text-center">
+                  <div className="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                    {lang === 'ar' ? 'تم إرسال رابط الاستعادة!' : 'Reset Link Sent!'}
+                  </div>
+                  <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
+                    {lang === 'ar'
+                      ? `تم إرسال رابط استعادة كلمة المرور إلى (${gmailEmail}). يرجى فتح بريدك والضغط على الرابط لتعيين كلمة مرور جديدة.`
+                      : `We sent a password reset link to ${gmailEmail}. Open the email and click the link to set a new password.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmailResetSent(false);
+                      setTab('login');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {lang === 'ar' ? 'العودة للدخول' : 'Back to Login'}
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSendSupabaseReset} className="space-y-4">
+                  <div>
+                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      {lang === 'ar' ? 'البريد الإلكتروني المسجل' : 'Registered Email Address'}
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute start-3.5 top-3" />
+                      <input
+                        type="email"
+                        required
+                        dir="ltr"
+                        value={gmailEmail}
+                        onChange={(e) => setGmailEmail(e.target.value)}
+                        placeholder="supervisor@gmail.com"
+                        className="w-full ps-10 pe-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold cursor-pointer"
+                  >
+                    {loading
+                      ? '...'
+                      : lang === 'ar'
+                      ? 'إرسال رابط استعادة كلمة المرور'
+                      : 'Send Password Reset Link'}
+                  </button>
+                </form>
+              )
             ) : forgotMethod === 'gmail_otp' ? (
               !otpSent ? (
                 <form onSubmit={handleSendGmailOtp} className="space-y-4">

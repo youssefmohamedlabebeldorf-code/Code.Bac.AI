@@ -14,6 +14,7 @@ import { SettingsPage } from './pages/SettingsPage.tsx';
 import { CheckoutPage } from './pages/CheckoutPage.tsx';
 import { PlaygroundPage } from './pages/PlaygroundPage.tsx';
 import { AdminDashboard } from './pages/AdminDashboard.tsx';
+import { ResetPasswordPage } from './pages/ResetPasswordPage.tsx';
 
 const RouterView: React.FC = () => {
   const { route, user, authLoading } = useApp();
@@ -25,6 +26,9 @@ const RouterView: React.FC = () => {
   }
   if (cleanRoute === '/register') {
     return <StudentAuthPage initialMode="register" />;
+  }
+  if (cleanRoute === '/reset-password') {
+    return <ResetPasswordPage />;
   }
   if (cleanRoute === '/dashboard') {
     return <StudentHomePage />;
