@@ -54,49 +54,40 @@ export const AdminLoginPage: React.FC = () => {
     }
   };
 
-  const handleSendAdminResetEmail = async (e: React.FormEvent) => {
+  const handleSendResetEmail = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setEmailResetSent(false);
-    const trimmedEmail = forgotEmail.trim().toLowerCase();
+    const trimmedEmail = forgotEmail.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError(
-        lang === 'ar' ? 'يرجى إدخال بريد إلكتروني صحيح.' : 'Please enter a valid email address.'
+        lang === 'ar'
+          ? 'يرجى إدخال بريد إلكتروني صحيح.'
+          : 'Please enter a valid email address.'
       );
       return;
     }
     setLoading(true);
     try {
-      const checkRes = await apiFetch<{ is_staff: boolean }>(
-        `/api/public/check-staff-email?email=${encodeURIComponent(trimmedEmail)}`
-      );
-      if (!checkRes?.is_staff) {
-        setError(
-          lang === 'ar'
-            ? 'عذراً، هذا البريد غير مسجل كحساب مشرف في إعدادات المنصة.'
-            : 'This email is not registered as a supervisor in platform settings.'
-        );
-        setLoading(false);
-        return;
-      }
-
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
         redirectTo: window.location.origin + '/reset-password',
       });
-      if (resetError) throw resetError;
+      if (resetError) {
+        throw resetError;
+      }
       setEmailResetSent(true);
       notify(
         lang === 'ar'
-          ? 'تم إرسال رابط استعادة كلمة مرور المشرف إلى بريدك الإلكتروني.'
-          : 'Admin password reset link has been sent to your email.',
+          ? 'تم إرسال رابط استعادة كلمة المرور إلى بريدك الإلكتروني.'
+          : 'Password recovery link has been sent to your email.',
         'success'
       );
     } catch (err: any) {
       setError(
         err?.message ||
           (lang === 'ar'
-            ? 'تعذر إرسال رابط الاستعادة. يرجى التحقق والمحاولة مجدداً.'
-            : 'Failed to send password reset link.')
+            ? 'حدث خطأ أثناء إرسال رابط الاستعادة. تأكد من البريد الإلكتروني وحاول مجدداً.'
+            : 'Failed to send reset link. Please verify your email and try again.')
       );
     } finally {
       setLoading(false);
@@ -201,12 +192,12 @@ export const AdminLoginPage: React.FC = () => {
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  {lang === 'ar' ? 'استعادة كلمة مرور المشرف' : 'Admin Password Recovery'}
+                  {lang === 'ar' ? 'استعادة كلمة المرور' : 'Password Recovery'}
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   {lang === 'ar'
-                    ? 'أدخل بريد المشرف المعتمد لإرسال رابط إعادة تعيين كلمة المرور.'
-                    : 'Enter your authorized admin email to receive a password reset link.'}
+                    ? 'أدخل بريدك الإلكتروني المسجل لإرسال رابط إعادة تعيين كلمة المرور.'
+                    : 'Enter your registered email address to receive a password recovery link.'}
                 </p>
               </div>
               <button
@@ -227,12 +218,14 @@ export const AdminLoginPage: React.FC = () => {
                   <CheckCircle2 className="w-5 h-5" />
                 </div>
                 <div className="text-sm font-bold text-emerald-900 dark:text-emerald-200">
-                  {lang === 'ar' ? 'تم إرسال رابط الاستعادة!' : 'Reset Link Sent!'}
+                  {lang === 'ar'
+                    ? 'تم إرسال رابط استعادة كلمة المرور!'
+                    : 'Password Reset Link Sent!'}
                 </div>
                 <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
                   {lang === 'ar'
-                    ? `تم إرسال رابط إعادة تعيين كلمة المرور إلى (${forgotEmail}). افتح الرسالة واضغط على الرابط لتعيين كلمة مرور جديدة.`
-                    : `We sent a password reset link to ${forgotEmail}. Open the email and click the link to set a new password.`}
+                    ? `تم إرسال رابط الاستعادة إلى بريدك الإلكتروني (${forgotEmail}). يرجى فتح الرسالة والضغط على الرابط لتعيين كلمة مرور جديدة.`
+                    : `We have sent a password recovery link to ${forgotEmail}. Please check your inbox and click the link to set a new password.`}
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <button
@@ -243,7 +236,7 @@ export const AdminLoginPage: React.FC = () => {
                     }}
                     className="px-4 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 cursor-pointer"
                   >
-                    {lang === 'ar' ? 'إعادة الإرسال' : 'Resend Link'}
+                    {lang === 'ar' ? 'إرسال لبريد آخر' : 'Try Another Email'}
                   </button>
                   <button
                     type="button"
@@ -254,15 +247,15 @@ export const AdminLoginPage: React.FC = () => {
                     }}
                     className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {lang === 'ar' ? 'العودة للدخول' : 'Back to Login'}
+                    {lang === 'ar' ? 'العودة لتسجيل الدخول' : 'Back to Sign In'}
                   </button>
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleSendAdminResetEmail} className="space-y-4">
+              <form onSubmit={handleSendResetEmail} className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    {lang === 'ar' ? 'بريد المشرف الإلكتروني' : 'Admin Email Address'}
+                    {lang === 'ar' ? 'البريد الإلكتروني المسجل' : 'Registered Email Address'}
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute start-3.5 top-3" />
@@ -272,7 +265,7 @@ export const AdminLoginPage: React.FC = () => {
                       dir="ltr"
                       value={forgotEmail}
                       onChange={(e) => setForgotEmail(e.target.value)}
-                      placeholder="admin@example.com"
+                      placeholder="name@example.com"
                       className="w-full ps-10 pe-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
                   </div>
