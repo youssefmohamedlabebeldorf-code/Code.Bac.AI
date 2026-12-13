@@ -1,4 +1,4 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -6093,6 +6093,11 @@ async function startServer() {
 
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'API endpoint not found' });
+  });
+
+  app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
+    const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
+    res.status(status).json({ error: err?.message || 'Internal server error' });
   });
 
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));
