@@ -123,7 +123,7 @@ export const AdminDashboard: React.FC = () => {
     }
     try {
       const res = await apiFetch<{ notifications: AdminNotification[] }>('/api/admin/notifications');
-      setNotifications(res.notifications || []);
+      setNotifications(Array.isArray(res?.notifications) ? res.notifications : []);
     } catch {
       // ignore transient error
     }
@@ -218,7 +218,7 @@ export const AdminDashboard: React.FC = () => {
     );
   }
 
-  const perms = user.permissions;
+  const perms = user.permissions || ({} as any);
   const isSuper = user.role === 'super_admin';
   const unreadCount = stats?.unreadNotifications ?? (notifications || []).filter((n) => !n.is_read).length;
 
@@ -271,7 +271,7 @@ export const AdminDashboard: React.FC = () => {
         </div>
       </div>
 
-      {notifications.length === 0 ? (
+      {(notifications || []).length === 0 ? (
         <p className="text-xs text-slate-500 dark:text-slate-400">
           {lang === 'ar' ? 'لا توجد إشعارات حالياً.' : 'No notifications yet.'}
         </p>

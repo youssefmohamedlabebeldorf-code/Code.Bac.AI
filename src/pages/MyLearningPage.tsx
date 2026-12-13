@@ -91,9 +91,9 @@ export const MyLearningPage: React.FC<MyLearningPageProps> = ({ initialSection }
         apiFetch<{ payments: PaymentRequest[] }>('/api/student/payments'),
         apiFetch<{ certificates: CertificateRecord[] }>('/api/student/certificates'),
       ]);
-      setCourses(cat.courses);
-      setPayments(pay.payments);
-      setCertificates(certRes.certificates);
+      setCourses(Array.isArray(cat?.courses) ? cat.courses : []);
+      setPayments(Array.isArray(pay?.payments) ? pay.payments : []);
+      setCertificates(Array.isArray(certRes?.certificates) ? certRes.certificates : []);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {

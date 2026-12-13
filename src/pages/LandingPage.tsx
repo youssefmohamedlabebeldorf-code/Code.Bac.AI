@@ -20,8 +20,8 @@ export const LandingPage: React.FC = () => {
     const loadCatalog = async () => {
       try {
         const data = await apiFetch<{ tracks: Track[]; courses: Course[] }>('/api/catalog');
-        setTracks(data.tracks);
-        setCourses(data.courses);
+        setTracks(Array.isArray(data?.tracks) ? data.tracks : []);
+        setCourses(Array.isArray(data?.courses) ? data.courses : []);
       } catch (err: any) {
         notify(err.message || 'Failed to load catalog', 'error');
       } finally {

@@ -29,8 +29,14 @@ export const PaymentsManager: React.FC = () => {
   const loadPayments = async () => {
     try {
       const data = await apiFetch<{ payments: PaymentRequest[]; incomeSummary?: IncomeSummary }>('/api/admin/payments');
-      setPayments(data.payments);
-      if (data.incomeSummary) setIncome(data.incomeSummary);
+      setPayments(Array.isArray(data?.payments) ? data.payments : []);
+      if (data?.incomeSummary) {
+        setIncome({
+          ...data.incomeSummary,
+          dailyBreakdown: Array.isArray(data.incomeSummary.dailyBreakdown) ? data.incomeSummary.dailyBreakdown : [],
+          monthlyBreakdown: Array.isArray(data.incomeSummary.monthlyBreakdown) ? data.incomeSummary.monthlyBreakdown : [],
+        });
+      }
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -183,7 +189,7 @@ export const PaymentsManager: React.FC = () => {
           </div>
         </div>
 
-        {(income.dailyBreakdown.length > 0 || income.monthlyBreakdown.length > 0) && (
+        {((income?.dailyBreakdown || []).length > 0 || (income?.monthlyBreakdown || []).length > 0) && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2">
               <div className="text-xs font-bold text-slate-700 dark:text-slate-200">

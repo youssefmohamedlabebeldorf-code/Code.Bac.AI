@@ -50,11 +50,11 @@ export const CertificatesManager: React.FC = () => {
         apiFetch<{ certificates: CertificateRecord[] }>('/api/admin/certificates'),
         apiFetch<{ courses: Course[] }>('/api/catalog'),
       ]);
-      setCertificates(certRes.certificates);
-      setCourses(catRes.courses);
+      setCertificates(Array.isArray(certRes?.certificates) ? certRes.certificates : []);
+      setCourses(Array.isArray(catRes?.courses) ? catRes.courses : []);
       try {
         const stuRes = await apiFetch<{ students: AdminStudentRecord[] }>('/api/admin/students');
-        setStudents(stuRes.students);
+        setStudents(Array.isArray(stuRes?.students) ? stuRes.students : []);
       } catch {
         // supervisor might only have manage_courses without manage_students
       }

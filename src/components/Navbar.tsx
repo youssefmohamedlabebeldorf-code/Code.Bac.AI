@@ -50,8 +50,8 @@ export const Navbar: React.FC = () => {
       const res = await apiFetch<{ notifications: StudentNotification[]; unreadCount: number }>(
         '/api/student/notifications'
       );
-      setNotifications(res.notifications || []);
-      setUnreadCount(Number(res.unreadCount || 0));
+      setNotifications(Array.isArray(res?.notifications) ? res.notifications : []);
+      setUnreadCount(Number(res?.unreadCount || 0));
     } catch {
       // ignore transient error
     }
@@ -703,7 +703,7 @@ export const Navbar: React.FC = () => {
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-              {notifications.length === 0 ? (
+              {(notifications || []).length === 0 ? (
                 <div className="p-8 text-center space-y-2">
                   <Bell className="w-8 h-8 text-slate-300 dark:text-slate-700 mx-auto" />
                   <p className="text-sm text-slate-500 dark:text-slate-400">

@@ -80,10 +80,11 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
     setLoading(true);
     try {
       const data = await apiFetch<{ course: Course; lessons: LessonWithLock[] }>(`/api/courses/${courseId}`);
-      setCourse(data.course);
-      setLessons(data.lessons);
-      if (data.lessons.length > 0 && !activeLessonId) {
-        const firstUnlocked = data.lessons.find((l) => !l.is_locked) || data.lessons[0];
+      const safeLessons = Array.isArray(data?.lessons) ? data.lessons : [];
+      setCourse(data?.course || null);
+      setLessons(safeLessons);
+      if (safeLessons.length > 0 && !activeLessonId) {
+        const firstUnlocked = safeLessons.find((l) => !l.is_locked) || safeLessons[0];
         setActiveLessonId(firstUnlocked.id);
       }
     } catch (err: any) {

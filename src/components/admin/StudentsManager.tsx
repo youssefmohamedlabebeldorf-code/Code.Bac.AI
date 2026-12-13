@@ -96,15 +96,17 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
         apiFetch<{ requests: PasswordResetRequest[] }>('/api/admin/reset-requests?role=student'),
         apiFetch<{ batches: SentStudentNotificationBatch[] }>('/api/admin/student-notifications'),
       ]);
-      setStudents(stuRes?.students || []);
-      setPendingStudents(stuRes?.pendingStudents || []);
-      setDeletedStudents(stuRes?.deletedStudents || []);
+      const safeStudents = Array.isArray(stuRes?.students) ? stuRes.students : [];
+      const safePending = Array.isArray(stuRes?.pendingStudents) ? stuRes.pendingStudents : [];
+      const safeDeleted = Array.isArray(stuRes?.deletedStudents) ? stuRes.deletedStudents : [];
+      const safeCourses = Array.isArray(crsRes?.courses) ? crsRes.courses : [];
+      setStudents(safeStudents);
+      setPendingStudents(safePending);
+      setDeletedStudents(safeDeleted);
       setCanViewPasswords(Boolean(stuRes?.canViewPasswords));
-      setCourses(crsRes?.courses || []);
-      setResetRequests(reqRes?.requests || []);
-      setSentBatches(batchRes?.batches || []);
-      const safeStudents = stuRes?.students || [];
-      const safeCourses = crsRes?.courses || [];
+      setCourses(safeCourses);
+      setResetRequests(Array.isArray(reqRes?.requests) ? reqRes.requests : []);
+      setSentBatches(Array.isArray(batchRes?.batches) ? batchRes.batches : []);
       if (!notifStudentId && safeStudents.length > 0) {
         setNotifStudentId(String(safeStudents[0].id));
       }
@@ -371,13 +373,13 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
   };
 
   const activeList =
-    viewMode === 'deleted' ? deletedStudents : viewMode === 'pending' ? pendingStudents : students;
+    (viewMode === 'deleted' ? deletedStudents : viewMode === 'pending' ? pendingStudents : students) || [];
   const filtered = activeList.filter((s) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
-      s.full_name.toLowerCase().includes(q) ||
-      s.email.toLowerCase().includes(q) ||
+      (s.full_name || '').toLowerCase().includes(q) ||
+      (s.email || '').toLowerCase().includes(q) ||
       (s.phone || '').includes(q) ||
       (s.guardian_phone || '').includes(q)
     );
@@ -717,9 +719,9 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                         </div>
                       ) : (
                         <>
-                          <div>{stu.enrolled_course_ids.length} {lang === 'ar' ? 'دورات' : 'courses'}</div>
+                          <div>{(stu.enrolled_course_ids || []).length} {lang === 'ar' ? 'دورات' : 'courses'}</div>
                           <div className="text-slate-500">
-                            {stu.completed_lessons_count} {lang === 'ar' ? 'دروس' : 'done'} · {stu.total_code_runs} {lang === 'ar' ? 'تشغيل كود' : 'runs'}
+                            {stu.completed_lessons_count || 0} {lang === 'ar' ? 'دروس' : 'done'} · {stu.total_code_runs || 0} {lang === 'ar' ? 'تشغيل كود' : 'runs'}
                           </div>
                         </>
                       )}
@@ -1160,8 +1162,8 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                 {lang === 'ar' ? 'إهداء أو سحب الدورات المدفوعة للطالب' : 'Gift, Grant, or Revoke Courses'}
               </h4>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
-                {courses.map((c) => {
-                  const hasAccess = perfTarget.enrolled_course_ids.includes(c.id);
+                {(courses || []).map((c) => {
+                  const hasAccess = (perfTarget.enrolled_course_ids || []).includes(c.id);
                   return (
                     <div key={c.id} className="p-3 flex items-center justify-between gap-3">
                       <div className="text-xs">

@@ -315,8 +315,8 @@ export const TeamWorkspaceManager: React.FC<TeamWorkspaceManagerProps> = ({
     });
   }, [tasks, taskAssigneeFilter, taskStatusFilter]);
 
-  const totalUnreadDm = Object.values(unreadByPeer).reduce((acc, n) => acc + n, 0);
-  const openTasksCount = tasks.filter((t) => t.status !== 'completed').length;
+  const totalUnreadDm = Object.values(unreadByPeer || {}).reduce((acc, n) => acc + n, 0);
+  const openTasksCount = (tasks || []).filter((t) => t.status !== 'completed').length;
 
   const handleFilePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

@@ -136,10 +136,10 @@ export const SupervisorsManager: React.FC<SupervisorsManagerProps> = ({ onOpenSt
         apiFetch<{ requests: PasswordResetRequest[] }>('/api/admin/reset-requests?role=supervisor'),
         apiFetch<{ otps: SupervisorOtpNotice[] }>('/api/admin/supervisor-otps'),
       ]);
-      setSupervisors(supRes?.supervisors || []);
-      setPasscodes(codeRes?.passcodes || []);
-      setResetRequests(reqRes?.requests || []);
-      setOtps(otpRes?.otps || []);
+      setSupervisors(Array.isArray(supRes?.supervisors) ? supRes.supervisors : []);
+      setPasscodes(Array.isArray(codeRes?.passcodes) ? codeRes.passcodes : []);
+      setResetRequests(Array.isArray(reqRes?.requests) ? reqRes.requests : []);
+      setOtps(Array.isArray(otpRes?.otps) ? otpRes.otps : []);
       await loadLogs(logActorFilter);
     } catch (err: any) {
       notify(err.message, 'error');
@@ -376,7 +376,7 @@ export const SupervisorsManager: React.FC<SupervisorsManagerProps> = ({ onOpenSt
   return (
     <div className="space-y-8">
       {/* Active Supervisor Gmail Verification Codes (Primary Super-Admin Only) */}
-      {user?.is_primary && otps.length > 0 && (
+      {user?.is_primary && (otps || []).length > 0 && (
         <section className="rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-blue-900 dark:text-blue-200">
             <Mail className="w-4 h-4 shrink-0" />
@@ -777,7 +777,7 @@ export const SupervisorsManager: React.FC<SupervisorsManagerProps> = ({ onOpenSt
                             setEPhone(sup.phone || '');
                             setERole(sup.role === 'super_admin' ? 'super_admin' : 'supervisor');
                             setETier(sup.permission_tier);
-                            setEPerms({ ...sup.permissions });
+                            setEPerms({ ...DEFAULT_LIMITED, ...(sup.permissions || {}) });
                             setENewPwd('');
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer"
@@ -897,7 +897,7 @@ export const SupervisorsManager: React.FC<SupervisorsManagerProps> = ({ onOpenSt
                     setEpCode(pc.code);
                     setEpLabel(pc.label);
                     setEpTier(pc.permission_tier);
-                    setEpPerms({ ...pc.permissions });
+                    setEpPerms({ ...DEFAULT_LIMITED, ...(pc.permissions || {}) });
                   }}
                   title={lang === 'ar' ? 'تعديل الكود والصلاحيات' : 'Edit Code & Permissions'}
                   className="p-1.5 text-slate-400 hover:text-blue-600 cursor-pointer"

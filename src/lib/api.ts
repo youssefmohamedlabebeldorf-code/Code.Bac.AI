@@ -40,6 +40,7 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
   const token = getAuthToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
     ...(options.headers as Record<string, string> || {}),
   };
   if (token && !token.startsWith('local-token-')) {
@@ -52,16 +53,20 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
     credentials: 'include',
   });
 
-  const contentType = response.headers.get('content-type');
-  const isJson = contentType && contentType.includes('application/json');
+  const contentType = response.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
   const data = isJson ? await response.json() : await response.text();
 
   if (!response.ok) {
     const errorMsg =
       (isJson && (data as any)?.error) ||
-      (typeof data === 'string' && data) ||
+      (typeof data === 'string' && !data.trim().startsWith('<') && data) ||
       `Request failed with status ${response.status}`;
     throw new Error(errorMsg);
+  }
+
+  if (!isJson) {
+    throw new Error('Unexpected non-JSON response from server');
   }
 
   return data as T;

@@ -70,7 +70,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({ onStatsRefresh
   const [confirmClearVisits, setConfirmClearVisits] = useState(false);
   const [clearingVisits, setClearingVisits] = useState(false);
 
-  const canResetVisits = user?.role === 'super_admin' || Boolean(user?.permissions.manage_settings);
+  const canResetVisits = user?.role === 'super_admin' || Boolean(user?.permissions?.manage_settings);
 
   const loadAnalytics = () => {
     setLoading(true);

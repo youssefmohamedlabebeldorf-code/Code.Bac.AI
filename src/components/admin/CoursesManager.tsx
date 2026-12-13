@@ -136,7 +136,10 @@ export const CoursesManager: React.FC = () => {
           enrolled_at: string;
         }[];
       }>(`/api/admin/courses/${course.id}/subscribers`);
-      setSubscribersModal(data);
+      setSubscribersModal({
+        course: data?.course || { id: course.id, title_ar: course.title_ar, title_en: course.title_en },
+        subscribers: Array.isArray(data?.subscribers) ? data.subscribers : [],
+      });
     } catch (err: any) {
       notify(err.message, 'error');
       setSubscribersModal(null);
@@ -172,8 +175,8 @@ export const CoursesManager: React.FC = () => {
         apiFetch<{ tracks: Track[] }>('/api/catalog'),
         apiFetch<{ courses: Course[] }>('/api/admin/courses'),
       ]);
-      setTracks(cat.tracks);
-      setCourses(adm.courses);
+      setTracks(Array.isArray(cat?.tracks) ? cat.tracks : []);
+      setCourses(Array.isArray(adm?.courses) ? adm.courses : []);
     } catch (err: any) {
       notify(err.message, 'error');
     } finally {
@@ -205,8 +208,9 @@ export const CoursesManager: React.FC = () => {
     setActiveCourse(course);
     try {
       const data = await apiFetch<{ lessons: Lesson[] }>(`/api/admin/courses/${course.id}/lessons`);
-      setLessons(data.lessons);
-      resetLessonForm(data.lessons.length + 1);
+      const safeLessons = Array.isArray(data?.lessons) ? data.lessons : [];
+      setLessons(safeLessons);
+      resetLessonForm(safeLessons.length + 1);
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -1226,7 +1230,12 @@ export const CoursesManager: React.FC = () => {
                           setLExamQuestions(
                             (l.exam_questions || []).map((q) => ({
                               ...q,
-                              options: q.question_type === 'mcq' && q.options.length > 0 ? [...q.options] : q.question_type === 'mcq' ? ['', ''] : [],
+                              options:
+                                q.question_type === 'mcq' && (q.options || []).length > 0
+                                  ? [...(q.options || [])]
+                                  : q.question_type === 'mcq'
+                                    ? ['', '']
+                                    : [],
                             }))
                           );
                         }}
@@ -1475,18 +1484,18 @@ export const CoursesManager: React.FC = () => {
                             <input
                               value={opt}
                               onChange={(e) => {
-                                const nextOpts = [...q.options];
+                                const nextOpts = [...(q.options || [])];
                                 nextOpts[optIdx] = e.target.value;
                                 updateExamQuestion(qIdx, { options: nextOpts });
                               }}
                               placeholder={`${lang === 'ar' ? 'خيار' : 'Option'} ${optIdx + 1}`}
                               className="flex-1 px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                             />
-                            {q.options.length > 2 && (
+                            {(q.options || []).length > 2 && (
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const nextOpts = q.options.filter((_, idx) => idx !== optIdx);
+                                  const nextOpts = (q.options || []).filter((_, idx) => idx !== optIdx);
                                   const curCorrect = q.correct_option_index || 0;
                                   updateExamQuestion(qIdx, {
                                     options: nextOpts,
@@ -1500,10 +1509,10 @@ export const CoursesManager: React.FC = () => {
                             )}
                           </div>
                         ))}
-                        {q.options.length < 6 && (
+                        {(q.options || []).length < 6 && (
                           <button
                             type="button"
-                            onClick={() => updateExamQuestion(qIdx, { options: [...q.options, ''] })}
+                            onClick={() => updateExamQuestion(qIdx, { options: [...(q.options || []), ''] })}
                             className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
                           >
                             + {lang === 'ar' ? 'إضافة اختيار آخر' : 'Add Option'}
@@ -1746,8 +1755,8 @@ export const CoursesManager: React.FC = () => {
                 </h3>
                 <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
                   {lang === 'ar'
-                    ? `إجمالي المشتركين النشطين: ${subscribersModal.subscribers.length} طالب`
-                    : `Total active subscribers: ${subscribersModal.subscribers.length}`}
+                    ? `إجمالي المشتركين النشطين: ${(subscribersModal.subscribers || []).length} طالب`
+                    : `Total active subscribers: ${(subscribersModal.subscribers || []).length}`}
                 </div>
               </div>
               <button

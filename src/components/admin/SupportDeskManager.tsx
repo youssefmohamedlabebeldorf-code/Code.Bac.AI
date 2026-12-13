@@ -655,7 +655,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
               >
                 {lang === 'ar' ? 'تحديث' : 'Refresh'}
               </button>
-              {canManageRouting && auditLogs.length > 0 && (
+              {canManageRouting && (auditLogs || []).length > 0 && (
                 confirmClearAudit ? (
                   <div className="flex items-center gap-1.5">
                     <button
@@ -936,7 +936,7 @@ export const SupportDeskManager: React.FC<SupportDeskManagerProps> = ({
               )}
             </div>
 
-            {canManageRouting && threads.length > 0 && (
+            {canManageRouting && (threads || []).length > 0 && (
               <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/70">
                 {confirmClearAllThreads ? (
                   <div className="flex items-center justify-between gap-2">

@@ -247,7 +247,8 @@ function verifyMutationCsrf(req: AuthenticatedRequest, res: Response, next: Next
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && req.authSource === 'cookie') {
     const xrw = req.headers['x-requested-with'];
     const origin = req.headers.origin;
-    const host = (req.headers['x-forwarded-host'] as string) || req.headers.host;
+    const rawHost = (req.headers['x-forwarded-host'] as string) || req.headers.host || '';
+    const host = rawHost.split(',')[0].trim();
     let originHostMatches = false;
     if (origin && host) {
       try {
@@ -6088,6 +6089,10 @@ async function startServer() {
       clearTimeout(authTimeout);
       unregisterSocket(ws);
     });
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found' });
   });
 
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));

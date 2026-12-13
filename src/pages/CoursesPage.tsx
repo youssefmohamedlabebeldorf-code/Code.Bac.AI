@@ -77,8 +77,8 @@ export const CoursesPage: React.FC = () => {
   const loadCatalog = async () => {
     try {
       const data = await apiFetch<{ tracks: Track[]; courses: Course[] }>('/api/catalog');
-      setTracks(data.tracks);
-      setCourses(data.courses);
+      setTracks(Array.isArray(data?.tracks) ? data.tracks : []);
+      setCourses(Array.isArray(data?.courses) ? data.courses : []);
     } catch (err: any) {
       notify(err.message || 'Failed to load courses', 'error');
     } finally {
@@ -137,7 +137,7 @@ export const CoursesPage: React.FC = () => {
   const otherCoursesAll = safeCourses.filter((c) => isOpenNoYearCourse(c));
   const otherCourses = otherCoursesAll.filter(matchesSearchAndPrice);
 
-  const totalLessons = courses.reduce((sum, c) => sum + (c.lessons_count || 0), 0);
+  const totalLessons = safeCourses.reduce((sum, c) => sum + (c.lessons_count || 0), 0);
 
   const formatTargetYear = (year?: string) => {
     if (!year || year === 'all') return null;
