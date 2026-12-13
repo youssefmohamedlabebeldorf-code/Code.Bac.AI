@@ -1,0 +1,16 @@
+User-agent: *
+Allow: /
+Allow: /courses
+Allow: /playground
+Allow: /login
+Allow: /register
+Allow: /settings
+
+Disallow: /admin
+Disallow: /admin-login
+Disallow: /dashboard
+Disallow: /my-learning
+Disallow: /checkout
+Disallow: /api/
+
+Sitemap: https://ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app/sitemap.xml
