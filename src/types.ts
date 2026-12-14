@@ -177,6 +177,36 @@ export interface LessonExamSubmission {
   graded_at?: string | null;
 }
 
+export interface LessonSubmittedFile {
+  name: string;
+  language?: string;
+  source: 'platform' | 'device';
+  content?: string;
+  data_url?: string;
+  mime_type?: string;
+  size_bytes?: number;
+}
+
+export interface LessonFileSubmission {
+  id: number;
+  lesson_id: number;
+  course_id?: number;
+  lesson_title_ar?: string;
+  lesson_title_en?: string;
+  course_title_ar?: string;
+  course_title_en?: string;
+  user_id: number;
+  student_name?: string;
+  student_email?: string;
+  student_phone?: string;
+  files: LessonSubmittedFile[];
+  student_note: string;
+  admin_feedback: string;
+  status: 'submitted' | 'reviewed';
+  submitted_at: string;
+  reviewed_at?: string | null;
+}
+
 export interface Lesson {
   id: number;
   course_id: number;
@@ -188,6 +218,9 @@ export interface Lesson {
   video_url: string;
   attachment_name?: string;
   attachment_data?: string;
+  allow_student_upload?: boolean;
+  upload_instructions_ar?: string;
+  upload_instructions_en?: string;
   duration_minutes: number;
   code_language: CodeLanguage;
   starter_code: string;
@@ -202,6 +235,7 @@ export interface Lesson {
   code_runs?: number;
   exam_questions?: LessonExamQuestion[];
   exam_submission?: LessonExamSubmission | null;
+  student_file_submission?: LessonFileSubmission | null;
   created_at: string;
 }
 

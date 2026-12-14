@@ -23,6 +23,7 @@ import {
   Cloud,
   CloudOff,
   Compass,
+  Upload,
 } from 'lucide-react';
 import type { CodeLanguage, CodeWorkspaceFile, CodeWorkspaceProject } from '../types.ts';
 import { useApp } from '../context/AppContext.tsx';
@@ -39,6 +40,8 @@ import {
   getExtensionForLanguage,
   getLinkSnippetForFile,
   inferLanguageFromFilename,
+  isCppHeaderFilename,
+  isCppSourceFilename,
   runLinkedCpp,
   runLinkedJavaScript,
   runLinkedPython,
@@ -57,6 +60,7 @@ interface CodePlaygroundProps {
   heightClass?: string;
   workspaceScope?: 'playground' | 'lesson' | 'local';
   lessonId?: number;
+  onWorkspaceFilesChange?: (files: CodeWorkspaceFile[], projectTitle: string) => void;
 }
 
 type StarterPreset = 'web' | 'javascript' | 'python' | 'cpp';
@@ -297,6 +301,7 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
   heightClass = 'h-80',
   workspaceScope = 'local',
   lessonId,
+  onWorkspaceFilesChange,
 }) => {
   const { lang, user, notify } = useApp();
   const labels = t(lang);
@@ -348,6 +353,12 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
   activeProjectRef.current = activeProject;
   const activeFile = activeProject.files.find((f) => f.name === activeFileName) || activeProject.files[0];
 
+  const onWorkspaceFilesChangeRef = useRef(onWorkspaceFilesChange);
+  onWorkspaceFilesChangeRef.current = onWorkspaceFilesChange;
+  useEffect(() => {
+    onWorkspaceFilesChangeRef.current?.(activeProject.files, activeProject.title);
+  }, [activeProject.files, activeProject.title]);
+
   const isHtmlInWorkspace = activeProject.files.some((f) => f.language === 'html');
   const effectiveRunTarget = (() => {
     if (activeFile.language === 'html') return activeFile;
@@ -361,10 +372,10 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
       const entry = activeProject.files.find((f) => f.name === activeProject.entry_file);
       if (entry && entry.language === 'html') return entry;
     }
-    if (activeFile.language === 'cpp' && (activeFile.name.endsWith('.h') || activeFile.name.endsWith('.hpp'))) {
+    if (activeFile.language === 'cpp' && isCppHeaderFilename(activeFile.name)) {
       const cppEntry =
-        activeProject.files.find((f) => f.name === activeProject.entry_file && f.name.endsWith('.cpp')) ||
-        activeProject.files.find((f) => f.name.endsWith('.cpp'));
+        activeProject.files.find((f) => f.name === activeProject.entry_file && isCppSourceFilename(f.name)) ||
+        activeProject.files.find((f) => isCppSourceFilename(f.name));
       if (cppEntry) return cppEntry;
     }
     if (activeFile.language === 'json' || activeFile.language === 'text') {
@@ -587,7 +598,9 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
   const handleSwitchLanguage = (nextLang: CodeLanguage) => {
     const ext = getExtensionForLanguage(nextLang);
     const targetName = nextLang === 'html' ? 'index.html' : nextLang === 'css' ? 'style.css' : `main.${ext}`;
-    const existing = activeProject.files.find((f) => f.language === nextLang);
+    const existing =
+      activeProject.files.find((f) => f.language === nextLang && !isCppHeaderFilename(f.name)) ||
+      activeProject.files.find((f) => f.language === nextLang);
     if (existing) {
       setActiveFileName(existing.name);
       if (nextLang === 'html') setHtmlPreview(buildLinkedWebPreview(existing.name, activeProject.files));
@@ -708,6 +721,67 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
     setActiveFileName(clean);
     setNewFileName('');
     setAddingFile(false);
+  };
+
+  const handleUploadDeviceCodeFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
+
+    const imported: CodeWorkspaceFile[] = [];
+    for (const file of fileList.slice(0, 12)) {
+      if (file.size > 300_000) {
+        notify(
+          lang === 'ar'
+            ? `الملف "${file.name}" أكبر من 300 كيلوبايت للمحرر`
+            : `File "${file.name}" exceeds 300KB editor limit`,
+          'error'
+        );
+        continue;
+      }
+      const clean = sanitizeClientFilename(file.name);
+      if (!clean) {
+        notify(
+          lang === 'ar'
+            ? `اسم الملف "${file.name}" يحتوي على أحرف غير مدعومة (استخدم أحرفاً إنجليزية وأرقاماً)`
+            : `Filename "${file.name}" is not valid (use ASCII letters, numbers, dots, _ or -)`,
+          'error'
+        );
+        continue;
+      }
+      const text = await file.text();
+      imported.push({
+        name: clean,
+        language: inferLanguageFromFilename(clean),
+        content: text,
+      });
+    }
+
+    if (imported.length === 0) return;
+    if (activeProject.files.length + imported.length > 40) {
+      notify(lang === 'ar' ? 'الحد الأقصى للمشروع هو 40 ملفاً' : 'Workspace max is 40 files', 'error');
+      return;
+    }
+
+    updateActiveProject((proj) => {
+      const merged = [...proj.files];
+      for (const imp of imported) {
+        const idx = merged.findIndex((f) => f.name.toLowerCase() === imp.name.toLowerCase());
+        if (idx >= 0) {
+          merged[idx] = imp;
+        } else {
+          merged.push(imp);
+        }
+      }
+      return { ...proj, files: merged };
+    });
+    setActiveFileName(imported[0].name);
+    notify(
+      lang === 'ar'
+        ? `تم رفع ${imported.length} ملف إلى المحرر بنجاح`
+        : `Uploaded ${imported.length} file(s) to editor`,
+      'success'
+    );
   };
 
   const handleDeleteFile = (fileName: string) => {
@@ -1148,16 +1222,32 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
         {/* File Explorer Sidebar */}
         {sidebarOpen && (
           <aside className={`lg:col-span-3 xl:col-span-2 flex flex-col bg-slate-900/70 ${heightClass}`}>
-            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800 text-[11px] font-semibold text-slate-400">
-              <span>{lang === 'ar' ? 'ملفات المشروع' : 'FILES'}</span>
-              <button
-                type="button"
-                onClick={() => setAddingFile((v) => !v)}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
-              >
-                <FilePlus2 className="w-3 h-3" />
-                <span>{lang === 'ar' ? 'جديد' : 'New'}</span>
-              </button>
+            <div className="flex items-center justify-between gap-1 px-3 py-2 border-b border-slate-800 text-[11px] font-semibold text-slate-400">
+              <span className="truncate">{lang === 'ar' ? 'ملفات المشروع' : 'FILES'}</span>
+              <div className="flex items-center gap-1 shrink-0">
+                <label
+                  title={lang === 'ar' ? 'رفع ملف كود من جهازك' : 'Upload file from device'}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span>{lang === 'ar' ? 'رفع' : 'Upload'}</span>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".html,.htm,.css,.scss,.js,.mjs,.cjs,.jsx,.ts,.tsx,.py,.pyw,.cpp,.cc,.cxx,.c,.ino,.h,.hpp,.hh,.hxx,.json,.txt,.md,.csv,.xml,.svg,.yaml,.yml,.sql"
+                    onChange={handleUploadDeviceCodeFiles}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setAddingFile((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white transition-colors cursor-pointer"
+                >
+                  <FilePlus2 className="w-3 h-3" />
+                  <span>{lang === 'ar' ? 'جديد' : 'New'}</span>
+                </button>
+              </div>
             </div>
 
             {addingFile && (
@@ -1167,13 +1257,18 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
                   autoFocus
                   value={newFileName}
                   onChange={(e) => setNewFileName(e.target.value)}
-                  placeholder="style.css / utils.js / mod.py"
+                  placeholder="style.css / app.js / mod.py / main.cpp"
                   className="w-full px-2 py-1 text-xs font-mono rounded bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-blue-500"
                 />
                 <div className="flex flex-wrap gap-1">
-                  {['index.html', 'style.css', 'app.js', 'helpers.py', 'utils.h', 'data.json']
+                  {(activeLang === 'cpp'
+                    ? ['main.cpp', 'utils.cpp', 'utils.h', 'math.hpp', 'data.json', 'notes.txt']
+                    : activeLang === 'python'
+                      ? ['main.py', 'helpers.py', 'data.json', 'main.cpp', 'app.js', 'notes.md']
+                      : ['index.html', 'style.css', 'app.js', 'helpers.py', 'main.cpp', 'utils.h', 'data.json']
+                  )
                     .filter((preset) => !activeProject.files.some((f) => f.name === preset))
-                    .slice(0, 4)
+                    .slice(0, 5)
                     .map((preset) => (
                       <button
                         key={preset}

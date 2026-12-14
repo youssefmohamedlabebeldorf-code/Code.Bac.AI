@@ -16,6 +16,11 @@ import {
   Youtube,
   Users,
   Search,
+  FolderOpen,
+  Download,
+  Package,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/api.ts';
@@ -27,9 +32,16 @@ import type {
   Lesson,
   LessonExamQuestion,
   LessonExamSubmission,
+  LessonFileSubmission,
+  LessonSubmittedFile,
   TargetYear,
   Track,
 } from '../../types.ts';
+import {
+  downloadSubmittedFilesAsZip,
+  isSafePreviewImageUrl,
+  triggerSubmittedFileDownload,
+} from '../../utils/codeWorkspaceRunner.ts';
 
 export const CoursesManager: React.FC = () => {
   const { lang, platformSettings, notify } = useApp();
@@ -91,6 +103,9 @@ export const CoursesManager: React.FC = () => {
   const [lPreview, setLPreview] = useState(false);
   const [lReqPrev, setLReqPrev] = useState(false);
   const [lUnlockDays, setLUnlockDays] = useState('0');
+  const [lAllowUpload, setLAllowUpload] = useState(false);
+  const [lUploadInstrAr, setLUploadInstrAr] = useState('');
+  const [lUploadInstrEn, setLUploadInstrEn] = useState('');
   const [lExamQuestions, setLExamQuestions] = useState<LessonExamQuestion[]>([]);
 
   // Exam submissions & essay grading modal
@@ -98,6 +113,14 @@ export const CoursesManager: React.FC = () => {
   const [gradingQuestions, setGradingQuestions] = useState<LessonExamQuestion[]>([]);
   const [gradingSubs, setGradingSubs] = useState<LessonExamSubmission[]>([]);
   const [gradeInputs, setGradeInputs] = useState<Record<number, { score: string; feedback: string }>>({});
+
+  // Student lesson file submissions viewer modal
+  const [fileSubsLesson, setFileSubsLesson] = useState<Lesson | null>(null);
+  const [fileSubsList, setFileSubsList] = useState<LessonFileSubmission[]>([]);
+  const [fileSubsLoading, setFileSubsLoading] = useState(false);
+  const [fileReviewInputs, setFileReviewInputs] = useState<Record<number, string>>({});
+  const [previewedSubFile, setPreviewedSubFile] = useState<{ subId: number; file: LessonSubmittedFile } | null>(null);
+  const [copiedSubKey, setCopiedSubKey] = useState<string | null>(null);
 
   // Course search & per-course subscribers modal
   const [courseSearch, setCourseSearch] = useState('');
@@ -201,6 +224,9 @@ export const CoursesManager: React.FC = () => {
     setLPreview(false);
     setLReqPrev(false);
     setLUnlockDays('0');
+    setLAllowUpload(false);
+    setLUploadInstrAr('');
+    setLUploadInstrEn('');
     setLExamQuestions([]);
   };
 
@@ -458,6 +484,9 @@ export const CoursesManager: React.FC = () => {
         is_free_preview: lPreview,
         require_previous: lReqPrev,
         unlock_after_days: Math.max(0, Number(lUnlockDays) || 0),
+        allow_student_upload: lAllowUpload,
+        upload_instructions_ar: lUploadInstrAr,
+        upload_instructions_en: lUploadInstrEn,
         exam_questions: cleanedQuestions,
       };
       if (editingLessonId) {
@@ -535,6 +564,41 @@ export const CoursesManager: React.FC = () => {
       if (gradingLesson) {
         openExamSubmissions(gradingLesson);
       }
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const openFileSubmissions = async (lesson: Lesson) => {
+    setFileSubsLesson(lesson);
+    setFileSubsLoading(true);
+    setPreviewedSubFile(null);
+    try {
+      const data = await apiFetch<{ submissions: LessonFileSubmission[] }>(
+        `/api/admin/lessons/${lesson.id}/file-submissions`
+      );
+      const list = Array.isArray(data?.submissions) ? data.submissions : [];
+      setFileSubsList(list);
+      const fbMap: Record<number, string> = {};
+      for (const s of list) fbMap[s.id] = s.admin_feedback || '';
+      setFileReviewInputs(fbMap);
+    } catch (err: any) {
+      notify(err.message, 'error');
+      setFileSubsLesson(null);
+    } finally {
+      setFileSubsLoading(false);
+    }
+  };
+
+  const handleSaveFileReview = async (subId: number) => {
+    const feedback = fileReviewInputs[subId] ?? '';
+    try {
+      await apiFetch(`/api/admin/file-submissions/${subId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ admin_feedback: feedback }),
+      });
+      notify(lang === 'ar' ? 'تم حفظ المراجعة وملاحظة الطالب' : 'Review & feedback saved', 'success');
+      if (fileSubsLesson) openFileSubmissions(fileSubsLesson);
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -1182,9 +1246,22 @@ export const CoursesManager: React.FC = () => {
                             · <CheckSquare className="w-3 h-3" /> {l.exam_questions!.length} {lang === 'ar' ? 'سؤال' : 'Q'}
                           </span>
                         )}
+                        {l.allow_student_upload && (
+                          <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-semibold">
+                            · <Upload className="w-3 h-3" /> {lang === 'ar' ? 'تسليم ملفات' : 'Uploads'}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openFileSubmissions(l)}
+                        title={lang === 'ar' ? 'عرض ملفات الطلاب المرفوعة' : 'View Student Uploaded Files'}
+                        className="p-1.5 text-slate-400 hover:text-blue-600 cursor-pointer"
+                      >
+                        <FolderOpen className="w-4 h-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => openExamSubmissions(l)}
@@ -1229,6 +1306,9 @@ export const CoursesManager: React.FC = () => {
                           setLPreview(l.is_free_preview);
                           setLReqPrev(Boolean(l.require_previous));
                           setLUnlockDays(String(l.unlock_after_days || 0));
+                          setLAllowUpload(Boolean(l.allow_student_upload));
+                          setLUploadInstrAr(l.upload_instructions_ar || '');
+                          setLUploadInstrEn(l.upload_instructions_en || '');
                           setLExamQuestions(
                             (l.exam_questions || []).map((q) => ({
                               ...q,
@@ -1569,6 +1649,42 @@ export const CoursesManager: React.FC = () => {
                 </label>
               </div>
 
+              {/* Allow Student File Upload Toggle & Instructions */}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2.5">
+                <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={lAllowUpload}
+                    onChange={(e) => setLAllowUpload(e.target.checked)}
+                    className="rounded"
+                  />
+                  <Upload className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>
+                    {lang === 'ar'
+                      ? 'السماح للطالب برفع وتسليم ملفات في هذا الدرس (من المحرر أو جهازه)'
+                      : 'Allow students to upload & submit files for this lesson (from workspace or computer)'}
+                  </span>
+                </label>
+
+                {lAllowUpload && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    <input
+                      value={lUploadInstrAr}
+                      onChange={(e) => setLUploadInstrAr(e.target.value)}
+                      placeholder={lang === 'ar' ? 'تعليمات التسليم للطالب بالعربية (اختياري)' : 'Upload instructions (Arabic - optional)'}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                    <input
+                      dir="ltr"
+                      value={lUploadInstrEn}
+                      onChange={(e) => setLUploadInstrEn(e.target.value)}
+                      placeholder="Upload instructions (English - optional)"
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+
               <div className="flex flex-wrap items-center gap-3">
                 <label className="text-xs text-slate-600 dark:text-slate-400">
                   {lang === 'ar' ? 'الفتح التلقائي بعد (أيام من الاشتراك):' : 'Drip unlock after enrollment (days):'}
@@ -1809,6 +1925,175 @@ export const CoursesManager: React.FC = () => {
                         title={lang === 'ar' ? 'إلغاء وحذف اشتراك الطالب من الدورة' : 'Revoke / Delete enrollment'}
                       >
                         <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Student Lesson File Submissions Modal */}
+      {fileSubsLesson && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 flex items-center justify-center p-4">
+          <div className="w-full max-w-4xl max-h-[88vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <div className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                  {lang === 'ar' ? 'ملفات الطلاب المرفوعة للدرس' : 'Student Uploaded Files for Lesson'}
+                </div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
+                  {lang === 'ar' ? fileSubsLesson.title_ar : fileSubsLesson.title_en}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFileSubsLesson(null);
+                  setPreviewedSubFile(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {fileSubsLoading ? (
+              <div className="h-36 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+            ) : fileSubsList.length === 0 ? (
+              <p className="text-sm text-slate-500 text-center py-10">
+                {lang === 'ar' ? 'لم يقم أي طالب برفع ملفات لهذا الدرس حتى الآن.' : 'No student files uploaded for this lesson yet.'}
+              </p>
+            ) : (
+              <div className="space-y-4">
+                {fileSubsList.map((sub) => (
+                  <div key={sub.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="font-bold text-sm text-slate-900 dark:text-white">{sub.student_name}</div>
+                        <div className="text-xs text-slate-500 tabular-nums" dir="ltr">
+                          {sub.student_phone || sub.student_email} · {sub.submitted_at?.slice(0, 16).replace('T', ' ')}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2.5 text-xs">
+                        <span className={sub.status === 'reviewed' ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400 font-semibold'}>
+                          {sub.status === 'reviewed' ? (lang === 'ar' ? 'تمت المراجعة' : 'Reviewed') : (lang === 'ar' ? 'بانتظار المراجعة' : 'Pending Review')}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => downloadSubmittedFilesAsZip(`${sub.student_name || 'student'}_${fileSubsLesson.title_en}`, sub.files)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold cursor-pointer"
+                        >
+                          <Package className="w-3.5 h-3.5" />
+                          <span>{lang === 'ar' ? 'تنزيل الكل ZIP' : 'Download ZIP'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {sub.student_note && (
+                      <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                        <span className="font-bold">{lang === 'ar' ? 'ملاحظة الطالب: ' : 'Student Note: '}</span>
+                        {sub.student_note}
+                      </div>
+                    )}
+
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      {sub.files.map((f) => {
+                        const isPrev = previewedSubFile?.subId === sub.id && previewedSubFile.file.name === f.name;
+                        const canPreview = typeof f.content === 'string' || isSafePreviewImageUrl(f.data_url);
+                        const bytes = f.size_bytes ?? (f.data_url ? f.data_url.length : (f.content || '').length);
+                        return (
+                          <div key={f.name} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span className="font-mono font-semibold text-slate-900 dark:text-white truncate" dir="ltr">
+                                {f.name}
+                              </span>
+                              <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                                ({f.source === 'platform' ? (lang === 'ar' ? 'من المنصة' : 'Platform') : (lang === 'ar' ? 'من الجهاز' : 'Device')} ·{' '}
+                                {bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`})
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {canPreview && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewedSubFile(isPrev ? null : { subId: sub.id, file: f })}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold cursor-pointer"
+                                >
+                                  {isPrev ? (lang === 'ar' ? 'إخفاء' : 'Hide') : (lang === 'ar' ? 'عرض الملف' : 'View')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => triggerSubmittedFileDownload(f)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>{lang === 'ar' ? 'تنزيل' : 'Download'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {previewedSubFile && previewedSubFile.subId === sub.id && (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 overflow-hidden">
+                        <div className="flex items-center justify-between px-3.5 py-2 border-b border-slate-800 text-xs">
+                          <span className="font-mono font-semibold" dir="ltr">
+                            {previewedSubFile.file.name}
+                          </span>
+                          {typeof previewedSubFile.file.content === 'string' && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(previewedSubFile.file.content || '').catch(() => {});
+                                const key = `${sub.id}_${previewedSubFile.file.name}`;
+                                setCopiedSubKey(key);
+                                setTimeout(() => setCopiedSubKey(null), 1500);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                            >
+                              {copiedSubKey === `${sub.id}_${previewedSubFile.file.name}` ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                              <span>{lang === 'ar' ? 'نسخ' : 'Copy'}</span>
+                            </button>
+                          )}
+                        </div>
+                        {isSafePreviewImageUrl(previewedSubFile.file.data_url) ? (
+                          <div className="p-4 bg-slate-900 flex justify-center">
+                            <img
+                              src={previewedSubFile.file.data_url}
+                              alt={previewedSubFile.file.name}
+                              className="max-h-80 rounded-lg object-contain"
+                            />
+                          </div>
+                        ) : (
+                          <pre dir="ltr" className="p-3.5 max-h-80 overflow-auto text-xs font-mono leading-6 whitespace-pre-wrap">
+                            <code>{previewedSubFile.file.content || ''}</code>
+                          </pre>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                      <input
+                        value={fileReviewInputs[sub.id] ?? ''}
+                        onChange={(e) => setFileReviewInputs((prev) => ({ ...prev, [sub.id]: e.target.value }))}
+                        placeholder={lang === 'ar' ? 'أضف ملاحظة أو تقييم للملفات للطالب...' : 'Write teacher feedback...'}
+                        className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveFileReview(sub.id)}
+                        className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        {lang === 'ar' ? 'حفظ المراجعة' : 'Save Review'}
                       </button>
                     </div>
                   </div>

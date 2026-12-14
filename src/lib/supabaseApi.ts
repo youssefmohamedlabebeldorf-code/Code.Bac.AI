@@ -27,6 +27,8 @@ import type {
   Lesson,
   LessonExamQuestion,
   LessonExamSubmission,
+  LessonFileSubmission,
+  LessonSubmittedFile,
   PlatformSettings,
   SupervisorPermissions,
   UserProfile,
@@ -1029,10 +1031,12 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     const lessonIds = rawLessons.map((l: any) => Number(l.id));
     const inClause = lessonIds.length > 0 ? `in.(${lessonIds.join(',')})` : '';
 
-    const [progressRows, examQuestions, examSubmissions] = await Promise.all([
+    const [progressRows, examQuestions, examSubmissions, uploadSettingsMap, fileSubmissions] = await Promise.all([
       user ? sbSelect('lesson_progress', { user_id: `eq.${user.id}`, course_id: `eq.${cid}` }) : Promise.resolve([]),
       inClause ? sbSelect('lesson_exam_questions', { lesson_id: inClause, order: 'order_index.asc,id.asc' }) : Promise.resolve([]),
       user && inClause ? sbSelect('lesson_exam_submissions', { user_id: `eq.${user.id}`, lesson_id: inClause }) : Promise.resolve([]),
+      readLessonUploadSettingsMap(),
+      user && inClause ? loadFileSubmissionsForStudentLessons(user.id, lessonIds) : Promise.resolve([]),
     ]);
 
     const progMap = new Map<number, any>();
@@ -1049,6 +1053,9 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     const subByLesson = new Map<number, LessonExamSubmission>();
     for (const s of examSubmissions) subByLesson.set(Number(s.lesson_id), formatExamSubmission(s));
 
+    const fileSubByLesson = new Map<number, LessonFileSubmission>();
+    for (const fs of fileSubmissions) fileSubByLesson.set(Number(fs.lesson_id), fs);
+
     let prevCompleted = true;
     const lessons = rawLessons.map((rawL: any) => {
       const lid = Number(rawL.id);
@@ -1064,10 +1071,21 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       }
       prevCompleted = completed;
 
+      const uCfg = uploadSettingsMap[String(lid)];
+      const allowUpload =
+        rawL.allow_student_upload !== undefined ? Boolean(rawL.allow_student_upload) : Boolean(uCfg?.allow_student_upload);
+      const instrAr =
+        rawL.upload_instructions_ar !== undefined ? String(rawL.upload_instructions_ar || '') : String(uCfg?.upload_instructions_ar || '');
+      const instrEn =
+        rawL.upload_instructions_en !== undefined ? String(rawL.upload_instructions_en || '') : String(uCfg?.upload_instructions_en || '');
+
       return {
         ...rawL,
         id: lid,
         course_id: Number(rawL.course_id),
+        allow_student_upload: allowUpload,
+        upload_instructions_ar: instrAr,
+        upload_instructions_en: instrEn,
         is_locked: isLocked,
         lock_reason: lockReason,
         unlock_in_days: 0,
@@ -1076,6 +1094,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         code_runs: Number(prog?.code_runs || 0),
         exam_questions: isLocked ? [] : qByLesson.get(lid) || [],
         exam_submission: subByLesson.get(lid) || null,
+        student_file_submission: isLocked ? null : fileSubByLesson.get(lid) || null,
       };
     });
 
@@ -1085,6 +1104,44 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     }
 
     return { course, lessons } as T;
+  }
+
+  const fileSubMatch = pathname.match(/^\/api\/lessons\/(\d+)\/file-submission$/);
+  if (fileSubMatch && method === 'POST') {
+    const user = await getCurrentUserFromSupabase();
+    if (!user) throw new Error('Authentication required');
+    const lid = Number(fileSubMatch[1]);
+    const [lessonRows, uploadSettingsMap] = await Promise.all([
+      sbSelect('lessons', { id: `eq.${lid}`, limit: '1' }),
+      readLessonUploadSettingsMap(),
+    ]);
+    const lesson = lessonRows[0];
+    if (!lesson) throw new Error('Lesson not found');
+
+    const isStaff = user.role === 'super_admin' || user.role === 'supervisor';
+    const [rawCourses, enrolls] = await Promise.all([
+      sbSelect('courses', { id: `eq.${lesson.course_id}`, limit: '1' }),
+      sbSelect('enrollments', { user_id: `eq.${user.id}`, course_id: `eq.${lesson.course_id}`, status: 'eq.active', limit: '1' }),
+    ]);
+    const course = rawCourses[0] ? resolveCoursePricing(rawCourses[0]) : null;
+    if (!isStaff && !course?.is_free && enrolls.length === 0 && !lesson.is_free_preview) {
+      throw new Error('You are not enrolled in this course');
+    }
+
+    const uCfg = uploadSettingsMap[String(lid)];
+    const allowUpload =
+      lesson.allow_student_upload !== undefined ? Boolean(lesson.allow_student_upload) : Boolean(uCfg?.allow_student_upload);
+    if (!isStaff && !allowUpload) {
+      throw new Error('File uploads are not enabled for this lesson');
+    }
+
+    const sanitized = sanitizeSubmittedFilesListForSupabase(body?.files);
+    if (!sanitized.files) {
+      throw new Error(sanitized.error || 'Invalid files');
+    }
+    const studentNote = String(body?.student_note || '').trim().slice(0, 1000);
+    const submission = await upsertStudentFileSubmissionInSupabase(lid, user.id, sanitized.files, studentNote);
+    return { submission } as T;
   }
 
   const enrollFreeMatch = pathname.match(/^\/api\/courses\/(\d+)\/enroll-free$/);
@@ -1380,7 +1437,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     let totalBytes = 0;
     for (const f of files) {
       const cleaned = String(f?.name || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
-      if (!cleaned || cleaned.length > 100 || cleaned.includes('..') || cleaned.includes('//') || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(cleaned)) {
+      if (!cleaned || cleaned.length > 100 || cleaned.includes('..') || cleaned.includes('//') || !/^[a-zA-Z0-9][a-zA-Z0-9._+/-]*$/.test(cleaned)) {
         throw new Error('Invalid filename in workspace');
       }
       if (seen.has(cleaned.toLowerCase())) throw new Error(`Duplicate filename: ${cleaned}`);
@@ -1820,7 +1877,10 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   if (adminCourseLessonsMatch && method === 'GET') {
     requireStaffAccess(user, 'manage_courses');
     const cid = Number(adminCourseLessonsMatch[1]);
-    const lessons = await sbSelect('lessons', { course_id: `eq.${cid}`, order: 'order_index.asc,id.asc' });
+    const [lessons, uploadSettingsMap] = await Promise.all([
+      sbSelect('lessons', { course_id: `eq.${cid}`, order: 'order_index.asc,id.asc' }),
+      readLessonUploadSettingsMap(),
+    ]);
     const lessonIds = lessons.map((l: any) => Number(l.id));
     const qs =
       lessonIds.length > 0
@@ -1833,12 +1893,22 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       list.push(formatExamQuestion(q));
     }
     return {
-      lessons: lessons.map((l: any) => ({
-        ...l,
-        id: Number(l.id),
-        course_id: Number(l.course_id),
-        exam_questions: qMap.get(Number(l.id)) || [],
-      })),
+      lessons: lessons.map((l: any) => {
+        const lid = Number(l.id);
+        const uCfg = uploadSettingsMap[String(lid)];
+        return {
+          ...l,
+          id: lid,
+          course_id: Number(l.course_id),
+          allow_student_upload:
+            l.allow_student_upload !== undefined ? Boolean(l.allow_student_upload) : Boolean(uCfg?.allow_student_upload),
+          upload_instructions_ar:
+            l.upload_instructions_ar !== undefined ? String(l.upload_instructions_ar || '') : String(uCfg?.upload_instructions_ar || ''),
+          upload_instructions_en:
+            l.upload_instructions_en !== undefined ? String(l.upload_instructions_en || '') : String(uCfg?.upload_instructions_en || ''),
+          exam_questions: qMap.get(lid) || [],
+        };
+      }),
     } as T;
   }
 
@@ -1897,7 +1967,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   // --- LESSONS ---
   if (pathname === '/api/admin/lessons' && method === 'POST') {
     requireStaffAccess(user, 'manage_courses');
-    const inserted = await sbInsert('lessons', {
+    const basePayload = {
       course_id: Number(body.course_id),
       order_index: Number(body.order_index || 1),
       title_ar: String(body.title_ar || ''),
@@ -1914,8 +1984,24 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       is_free_preview: Boolean(body.is_free_preview),
       require_previous: Boolean(body.require_previous),
       unlock_after_days: Number(body.unlock_after_days || 0),
-    });
+    };
+    const uploadCfg = {
+      allow_student_upload: Boolean(body.allow_student_upload),
+      upload_instructions_ar: String(body.upload_instructions_ar || '').slice(0, 600),
+      upload_instructions_en: String(body.upload_instructions_en || '').slice(0, 600),
+    };
+    let inserted: any[];
+    try {
+      inserted = await sbInsert('lessons', { ...basePayload, ...uploadCfg });
+    } catch (err) {
+      if (isSchemaMissingError(err)) {
+        inserted = await sbInsert('lessons', basePayload);
+      } else {
+        throw err;
+      }
+    }
     const lesson = inserted[0];
+    await saveLessonUploadConfig(Number(lesson.id), uploadCfg);
     if (Array.isArray(body.exam_questions) && body.exam_questions.length > 0) {
       await sbInsert(
         'lesson_exam_questions',
@@ -1933,7 +2019,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       );
     }
     await logActivity(user, 'create_lesson', 'lesson', Number(lesson.id), `إضافة درس: ${body.title_ar}`, `Created lesson: ${body.title_en}`);
-    return { lesson } as T;
+    return { lesson: { ...lesson, ...uploadCfg } } as T;
   }
 
   const lessonMoveMatch = pathname.match(/^\/api\/admin\/lessons\/(\d+)\/move$/);
@@ -1963,7 +2049,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     requireStaffAccess(user, 'manage_courses');
     const lid = Number(adminLessonMatch[1]);
     if (method === 'PUT') {
-      const updated = await sbUpdate('lessons', { id: `eq.${lid}` }, {
+      const basePatch = {
         order_index: Number(body.order_index || 1),
         title_ar: String(body.title_ar || ''),
         title_en: String(body.title_en || ''),
@@ -1979,7 +2065,23 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         is_free_preview: Boolean(body.is_free_preview),
         require_previous: Boolean(body.require_previous),
         unlock_after_days: Number(body.unlock_after_days || 0),
-      });
+      };
+      const uploadCfg = {
+        allow_student_upload: Boolean(body.allow_student_upload),
+        upload_instructions_ar: String(body.upload_instructions_ar || '').slice(0, 600),
+        upload_instructions_en: String(body.upload_instructions_en || '').slice(0, 600),
+      };
+      let updated: any[];
+      try {
+        updated = await sbUpdate('lessons', { id: `eq.${lid}` }, { ...basePatch, ...uploadCfg });
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          updated = await sbUpdate('lessons', { id: `eq.${lid}` }, basePatch);
+        } else {
+          throw err;
+        }
+      }
+      await saveLessonUploadConfig(lid, uploadCfg);
       if (Array.isArray(body.exam_questions)) {
         await sbDelete('lesson_exam_questions', { lesson_id: `eq.${lid}` });
         if (body.exam_questions.length > 0) {
@@ -1999,7 +2101,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
           );
         }
       }
-      return { lesson: updated[0] } as T;
+      return { lesson: { ...updated[0], ...uploadCfg } } as T;
     }
     if (method === 'DELETE') {
       await sbDelete('lessons', { id: `eq.${lid}` });
@@ -2034,6 +2136,23 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       status: 'graded',
       graded_at: new Date().toISOString(),
     });
+    return { ok: true } as T;
+  }
+
+  const lessonFileSubsMatch = pathname.match(/^\/api\/admin\/lessons\/(\d+)\/file-submissions$/);
+  if (lessonFileSubsMatch && method === 'GET') {
+    requireStaffAccess(user, 'manage_courses');
+    const lid = Number(lessonFileSubsMatch[1]);
+    const submissions = await loadFileSubmissionsForLessonInSupabase(lid);
+    return { submissions } as T;
+  }
+
+  const reviewFileSubMatch = pathname.match(/^\/api\/admin\/file-submissions\/(\d+)\/review$/);
+  if (reviewFileSubMatch && method === 'POST') {
+    requireStaffAccess(user, 'manage_courses');
+    const subId = Number(reviewFileSubMatch[1]);
+    const feedback = String(body?.admin_feedback || '').trim().slice(0, 1000);
+    await reviewStudentFileSubmissionInSupabase(subId, feedback);
     return { ok: true } as T;
   }
 
@@ -2129,6 +2248,50 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     requireStaffAccess(user, 'manage_students');
     const sid = Number(stuActionMatch[1]);
     const action = stuActionMatch[2];
+
+    if (action === 'files' && method === 'GET') {
+      const stuRows = await sbSelect('users', { id: `eq.${sid}`, role: 'eq.student', limit: '1' });
+      const stu = stuRows[0];
+      if (!stu) throw new Error('Student not found');
+      const [workspaces, lesson_submissions, progRows, allLessons, allCourses] = await Promise.all([
+        loadStudentWorkspacesFromSupabase(sid),
+        loadAllFileSubmissionsForStudentInSupabase(sid, stu),
+        sbSelect('lesson_progress', { user_id: `eq.${sid}`, order: 'updated_at.desc' }),
+        sbSelect('lessons', { select: 'id,course_id,title_ar,title_en,code_language' }),
+        sbSelect('courses', { select: 'id,title_ar,title_en' }),
+      ]);
+      const lMap = new Map(allLessons.map((l: any) => [Number(l.id), l]));
+      const cMap = new Map(allCourses.map((c: any) => [Number(c.id), c]));
+      const lesson_progress_codes = progRows
+        .filter((p: any) => typeof p.last_code === 'string' && p.last_code.trim().length > 0)
+        .map((p: any) => {
+          const lsn = lMap.get(Number(p.lesson_id));
+          const crs = cMap.get(Number(p.course_id));
+          return {
+            lesson_id: Number(p.lesson_id),
+            course_id: Number(p.course_id),
+            last_code: p.last_code,
+            code_runs: Number(p.code_runs || 0),
+            updated_at: p.updated_at || new Date().toISOString(),
+            lesson_title_ar: lsn?.title_ar || '',
+            lesson_title_en: lsn?.title_en || '',
+            code_language: lsn?.code_language || 'javascript',
+            course_title_ar: crs?.title_ar || '',
+            course_title_en: crs?.title_en || '',
+          };
+        });
+      return {
+        student: {
+          id: Number(stu.id),
+          full_name: stu.full_name,
+          email: stu.email,
+          phone: stu.phone || '',
+        },
+        workspaces,
+        lesson_submissions,
+        lesson_progress_codes,
+      } as T;
+    }
 
     if (!action && method === 'PUT') {
       const updated = await sbUpdate('users', { id: `eq.${sid}`, role: 'eq.student' }, {
@@ -3346,3 +3509,295 @@ async function deleteStudentWorkspaceFromSupabase(userId: number, projectKey: st
     throw err;
   }
 }
+
+const SAFE_UPLOAD_DATA_URL_SB_RE =
+  /^data:(application\/pdf|application\/zip|application\/x-zip-compressed|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|text\/plain|image\/png|image\/jpeg|image\/jpg|image\/webp);base64,[A-Za-z0-9+/=]+$/;
+
+function sanitizeSubmittedFilesListForSupabase(rawFiles: unknown): { files?: LessonSubmittedFile[]; error?: string } {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0) {
+    return { error: 'يرجى إرفاق ملف واحد على الأقل' };
+  }
+  if (rawFiles.length > 20) {
+    return { error: 'الحد الأقصى هو 20 ملفاً في التسليم الواحد' };
+  }
+  const out: LessonSubmittedFile[] = [];
+  const seen = new Set<string>();
+  let totalBytes = 0;
+
+  for (const item of rawFiles) {
+    const rawName = String((item as any)?.name || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!rawName || rawName.length > 120 || rawName.includes('..') || rawName.includes('//') || !/^[a-zA-Z0-9][a-zA-Z0-9._+/-]*$/.test(rawName)) {
+      return { error: `اسم ملف غير صالح: ${rawName || 'untitled'}` };
+    }
+    const lowerKey = rawName.toLowerCase();
+    if (seen.has(lowerKey)) {
+      return { error: `اسم ملف مكرر: ${rawName}` };
+    }
+    seen.add(lowerKey);
+
+    const source = (item as any)?.source === 'platform' ? 'platform' : 'device';
+    const language = typeof (item as any)?.language === 'string' ? String((item as any).language).slice(0, 30) : 'text';
+    const content = typeof (item as any)?.content === 'string' ? (item as any).content : undefined;
+    const dataUrl = typeof (item as any)?.data_url === 'string' ? (item as any).data_url.trim() : undefined;
+    const mimeType = typeof (item as any)?.mime_type === 'string' ? String((item as any).mime_type).slice(0, 120) : undefined;
+
+    if (dataUrl) {
+      if (!SAFE_UPLOAD_DATA_URL_SB_RE.test(dataUrl)) {
+        return { error: `نوع الملف غير مسموح به: ${rawName}` };
+      }
+      totalBytes += dataUrl.length;
+    } else {
+      const textBody = content ?? '';
+      totalBytes += textBody.length;
+    }
+
+    if (totalBytes > 4_500_000) {
+      return { error: 'إجمالي حجم الملفات يتجاوز الحد الأقصى المسموح به (4.5 ميجابايت)' };
+    }
+
+    out.push({
+      name: rawName,
+      language,
+      source,
+      content: content !== undefined ? content : undefined,
+      data_url: dataUrl,
+      mime_type: mimeType,
+      size_bytes: dataUrl ? dataUrl.length : (content ?? '').length,
+    });
+  }
+  return { files: out };
+}
+
+type LessonUploadCfg = {
+  allow_student_upload: boolean;
+  upload_instructions_ar: string;
+  upload_instructions_en: string;
+};
+
+async function readLessonUploadSettingsMap(): Promise<Record<string, LessonUploadCfg>> {
+  return readSettingsJson<Record<string, LessonUploadCfg>>('lesson_upload_settings_json', {});
+}
+
+async function saveLessonUploadConfig(lessonId: number, cfg: LessonUploadCfg): Promise<void> {
+  const map = await readLessonUploadSettingsMap();
+  map[String(lessonId)] = cfg;
+  await writeSettingsJson('lesson_upload_settings_json', map);
+}
+
+function parseSubmittedFilesField(raw: unknown): LessonSubmittedFile[] {
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const p = JSON.parse(raw);
+      return Array.isArray(p) ? p : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+async function loadFileSubmissionsForStudentLessons(userId: number, lessonIds: number[]): Promise<LessonFileSubmission[]> {
+  if (lessonIds.length === 0) return [];
+  try {
+    const rows = await sbSelect('lesson_file_submissions', {
+      user_id: `eq.${userId}`,
+      lesson_id: `in.(${lessonIds.join(',')})`,
+    });
+    return rows.map((r: any) => ({
+      id: Number(r.id),
+      lesson_id: Number(r.lesson_id),
+      user_id: Number(r.user_id),
+      files: parseSubmittedFilesField(r.files_json),
+      student_note: r.student_note || '',
+      admin_feedback: r.admin_feedback || '',
+      status: r.status === 'reviewed' ? 'reviewed' : 'submitted',
+      submitted_at: r.submitted_at,
+      reviewed_at: r.reviewed_at || null,
+    }));
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<LessonFileSubmission[]>('lesson_file_submissions_json', []);
+      const idSet = new Set(lessonIds);
+      return (Array.isArray(list) ? list : []).filter((s) => Number(s.user_id) === userId && idSet.has(Number(s.lesson_id)));
+    }
+    throw err;
+  }
+}
+
+async function upsertStudentFileSubmissionInSupabase(
+  lessonId: number,
+  userId: number,
+  files: LessonSubmittedFile[],
+  studentNote: string
+): Promise<LessonFileSubmission> {
+  const now = new Date().toISOString();
+  try {
+    const upserted = await sbUpsert(
+      'lesson_file_submissions',
+      {
+        lesson_id: lessonId,
+        user_id: userId,
+        files_json: JSON.stringify(files),
+        student_note: studentNote,
+        admin_feedback: '',
+        status: 'submitted',
+        submitted_at: now,
+        reviewed_at: null,
+      },
+      'lesson_id,user_id'
+    );
+    const r = upserted[0];
+    return {
+      id: Number(r.id),
+      lesson_id: Number(r.lesson_id),
+      user_id: Number(r.user_id),
+      files,
+      student_note: r.student_note || '',
+      admin_feedback: r.admin_feedback || '',
+      status: r.status === 'reviewed' ? 'reviewed' : 'submitted',
+      submitted_at: r.submitted_at || now,
+      reviewed_at: r.reviewed_at || null,
+    };
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<LessonFileSubmission[]>('lesson_file_submissions_json', []);
+      const existing = list.find((s) => Number(s.lesson_id) === lessonId && Number(s.user_id) === userId);
+      const nextId = existing ? existing.id : list.reduce((m, s) => Math.max(m, Number(s.id || 0)), 0) + 1;
+      const item: LessonFileSubmission = {
+        id: nextId,
+        lesson_id: lessonId,
+        user_id: userId,
+        files,
+        student_note: studentNote,
+        admin_feedback: '',
+        status: 'submitted',
+        submitted_at: now,
+        reviewed_at: null,
+      };
+      const filtered = list.filter((s) => !(Number(s.lesson_id) === lessonId && Number(s.user_id) === userId));
+      await writeSettingsJson('lesson_file_submissions_json', [item, ...filtered]);
+      return item;
+    }
+    throw err;
+  }
+}
+
+async function loadFileSubmissionsForLessonInSupabase(lessonId: number): Promise<LessonFileSubmission[]> {
+  try {
+    const [rows, users] = await Promise.all([
+      sbSelect('lesson_file_submissions', { lesson_id: `eq.${lessonId}`, order: 'submitted_at.desc' }),
+      sbSelect('users', { select: 'id,full_name,email,phone' }),
+    ]);
+    const uMap = new Map(users.map((u: any) => [Number(u.id), u]));
+    return rows.map((r: any) => {
+      const stu = uMap.get(Number(r.user_id));
+      return {
+        id: Number(r.id),
+        lesson_id: Number(r.lesson_id),
+        user_id: Number(r.user_id),
+        student_name: stu?.full_name || '',
+        student_email: stu?.email || '',
+        student_phone: stu?.phone || '',
+        files: parseSubmittedFilesField(r.files_json),
+        student_note: r.student_note || '',
+        admin_feedback: r.admin_feedback || '',
+        status: r.status === 'reviewed' ? 'reviewed' : 'submitted',
+        submitted_at: r.submitted_at,
+        reviewed_at: r.reviewed_at || null,
+      };
+    });
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const [list, users] = await Promise.all([
+        readSettingsJson<LessonFileSubmission[]>('lesson_file_submissions_json', []),
+        sbSelect('users', { select: 'id,full_name,email,phone' }),
+      ]);
+      const uMap = new Map(users.map((u: any) => [Number(u.id), u]));
+      return (Array.isArray(list) ? list : [])
+        .filter((s) => Number(s.lesson_id) === lessonId)
+        .map((s) => {
+          const stu = uMap.get(Number(s.user_id));
+          return {
+            ...s,
+            student_name: stu?.full_name || s.student_name || '',
+            student_email: stu?.email || s.student_email || '',
+            student_phone: stu?.phone || s.student_phone || '',
+          };
+        });
+    }
+    throw err;
+  }
+}
+
+async function loadAllFileSubmissionsForStudentInSupabase(studentId: number, stu: any): Promise<LessonFileSubmission[]> {
+  const [lessons, courses] = await Promise.all([
+    sbSelect('lessons', { select: 'id,course_id,title_ar,title_en' }),
+    sbSelect('courses', { select: 'id,title_ar,title_en' }),
+  ]);
+  const lMap = new Map(lessons.map((l: any) => [Number(l.id), l]));
+  const cMap = new Map(courses.map((c: any) => [Number(c.id), c]));
+
+  const enrich = (r: any, parsedFiles: LessonSubmittedFile[]): LessonFileSubmission => {
+    const lsn = lMap.get(Number(r.lesson_id));
+    const cid = lsn ? Number(lsn.course_id) : r.course_id;
+    const crs = cid ? cMap.get(Number(cid)) : null;
+    return {
+      id: Number(r.id),
+      lesson_id: Number(r.lesson_id),
+      course_id: cid ? Number(cid) : undefined,
+      lesson_title_ar: lsn?.title_ar || '',
+      lesson_title_en: lsn?.title_en || '',
+      course_title_ar: crs?.title_ar || '',
+      course_title_en: crs?.title_en || '',
+      user_id: Number(r.user_id),
+      student_name: stu?.full_name || '',
+      student_email: stu?.email || '',
+      student_phone: stu?.phone || '',
+      files: parsedFiles,
+      student_note: r.student_note || '',
+      admin_feedback: r.admin_feedback || '',
+      status: r.status === 'reviewed' ? 'reviewed' : 'submitted',
+      submitted_at: r.submitted_at,
+      reviewed_at: r.reviewed_at || null,
+    };
+  };
+
+  try {
+    const rows = await sbSelect('lesson_file_submissions', {
+      user_id: `eq.${studentId}`,
+      order: 'submitted_at.desc',
+    });
+    return rows.map((r: any) => enrich(r, parseSubmittedFilesField(r.files_json)));
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<LessonFileSubmission[]>('lesson_file_submissions_json', []);
+      return (Array.isArray(list) ? list : [])
+        .filter((s) => Number(s.user_id) === studentId)
+        .map((s) => enrich(s, Array.isArray(s.files) ? s.files : []));
+    }
+    throw err;
+  }
+}
+
+async function reviewStudentFileSubmissionInSupabase(subId: number, feedback: string): Promise<void> {
+  const now = new Date().toISOString();
+  try {
+    await sbUpdate(
+      'lesson_file_submissions',
+      { id: `eq.${subId}` },
+      { admin_feedback: feedback, status: 'reviewed', reviewed_at: now }
+    );
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<LessonFileSubmission[]>('lesson_file_submissions_json', []);
+      const updated = (Array.isArray(list) ? list : []).map((s) =>
+        Number(s.id) === subId ? { ...s, admin_feedback: feedback, status: 'reviewed' as const, reviewed_at: now } : s
+      );
+      await writeSettingsJson('lesson_file_submissions_json', updated);
+      return;
+    }
+    throw err;
+  }
+}
+

@@ -407,6 +407,15 @@ if (!lessonColNames.has('attachment_name')) {
 if (!lessonColNames.has('attachment_data')) {
   db.exec("ALTER TABLE lessons ADD COLUMN attachment_data TEXT NOT NULL DEFAULT ''");
 }
+if (!lessonColNames.has('allow_student_upload')) {
+  db.exec('ALTER TABLE lessons ADD COLUMN allow_student_upload INTEGER NOT NULL DEFAULT 0');
+}
+if (!lessonColNames.has('upload_instructions_ar')) {
+  db.exec("ALTER TABLE lessons ADD COLUMN upload_instructions_ar TEXT NOT NULL DEFAULT ''");
+}
+if (!lessonColNames.has('upload_instructions_en')) {
+  db.exec("ALTER TABLE lessons ADD COLUMN upload_instructions_en TEXT NOT NULL DEFAULT ''");
+}
 
 const userCols = db.prepare('PRAGMA table_info(users)').all() as { name: string }[];
 const userColNames = new Set(userCols.map((c) => c.name));
@@ -556,9 +565,25 @@ db.exec(`
     FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS lesson_file_submissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lesson_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    files_json TEXT NOT NULL DEFAULT '[]',
+    student_note TEXT NOT NULL DEFAULT '',
+    admin_feedback TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'submitted' CHECK(status IN ('submitted', 'reviewed')),
+    submitted_at TEXT NOT NULL DEFAULT (datetime('now')),
+    reviewed_at TEXT,
+    UNIQUE(lesson_id, user_id),
+    FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
   CREATE INDEX IF NOT EXISTS idx_student_notifications_user ON student_notifications(user_id, is_read, id DESC);
   CREATE INDEX IF NOT EXISTS idx_student_notifications_batch ON student_notifications(batch_id);
   CREATE INDEX IF NOT EXISTS idx_student_code_workspaces_user ON student_code_workspaces(user_id, scope, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_lesson_file_submissions_lesson ON lesson_file_submissions(lesson_id, submitted_at DESC);
 `);
 
 const paymentCols = db.prepare('PRAGMA table_info(payments)').all() as { name: string }[];

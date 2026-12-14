@@ -1659,6 +1659,7 @@ app.get('/api/courses/:id', (req: AuthenticatedRequest, res: Response) => {
 
     let examQuestions: any[] = [];
     let examSubmission: any = null;
+    let studentFileSubmission: any = null;
 
     if (unlocked) {
       const qRows = db
@@ -1689,6 +1690,29 @@ app.get('/api/courses/:id', (req: AuthenticatedRequest, res: Response) => {
             status: subRow.status,
             submitted_at: subRow.submitted_at,
             graded_at: subRow.graded_at,
+          };
+        }
+
+        const fileSubRow = db
+          .prepare('SELECT * FROM lesson_file_submissions WHERE lesson_id = ? AND user_id = ?')
+          .get(l.id, req.user.id) as any;
+        if (fileSubRow) {
+          let parsedFiles: any[] = [];
+          try {
+            parsedFiles = JSON.parse(fileSubRow.files_json || '[]');
+          } catch {
+            parsedFiles = [];
+          }
+          studentFileSubmission = {
+            id: fileSubRow.id,
+            lesson_id: fileSubRow.lesson_id,
+            user_id: fileSubRow.user_id,
+            files: Array.isArray(parsedFiles) ? parsedFiles : [],
+            student_note: fileSubRow.student_note || '',
+            admin_feedback: fileSubRow.admin_feedback || '',
+            status: fileSubRow.status,
+            submitted_at: fileSubRow.submitted_at,
+            reviewed_at: fileSubRow.reviewed_at,
           };
         }
       }
@@ -1731,6 +1755,9 @@ app.get('/api/courses/:id', (req: AuthenticatedRequest, res: Response) => {
       video_url: unlocked ? l.video_url : '',
       attachment_name: unlocked ? l.attachment_name || '' : '',
       attachment_data: unlocked ? l.attachment_data || '' : '',
+      allow_student_upload: Boolean(l.allow_student_upload),
+      upload_instructions_ar: unlocked ? l.upload_instructions_ar || '' : '',
+      upload_instructions_en: unlocked ? l.upload_instructions_en || '' : '',
       duration_minutes: l.duration_minutes,
       code_language: l.code_language,
       starter_code: unlocked ? l.starter_code : '',
@@ -1746,6 +1773,7 @@ app.get('/api/courses/:id', (req: AuthenticatedRequest, res: Response) => {
       code_runs: prog?.code_runs || 0,
       exam_questions: examQuestions,
       exam_submission: examSubmission,
+      student_file_submission: studentFileSubmission,
       created_at: l.created_at,
     };
   });
@@ -1884,6 +1912,163 @@ app.post('/api/lessons/:id/exam/submit', requireAuth, (req: AuthenticatedRequest
       graded_at: subRow.graded_at,
     },
     exam_questions: examQuestions,
+  });
+});
+
+const SAFE_UPLOAD_DATA_URL_RE =
+  /^data:(application\/pdf|text\/plain|application\/json|application\/zip|application\/x-zip-compressed|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/png|image\/jpeg|image\/jpg|image\/webp);base64,[A-Za-z0-9+/=]+$/i;
+
+function sanitizeSubmittedFilesList(rawFiles: unknown): {
+  files?: {
+    name: string;
+    language: string;
+    source: 'platform' | 'device';
+    content?: string;
+    data_url?: string;
+    mime_type?: string;
+    size_bytes: number;
+  }[];
+  error?: string;
+} {
+  if (!Array.isArray(rawFiles) || rawFiles.length === 0 || rawFiles.length > 20) {
+    return { error: 'يرجى إرفاق ملف واحد على الأقل (بحد أقصى 20 ملف)' };
+  }
+  const seen = new Set<string>();
+  const out: {
+    name: string;
+    language: string;
+    source: 'platform' | 'device';
+    content?: string;
+    data_url?: string;
+    mime_type?: string;
+    size_bytes: number;
+  }[] = [];
+  let totalBytes = 0;
+
+  for (const raw of rawFiles) {
+    const cleanName = sanitizeWorkspaceFilename(raw?.name);
+    if (!cleanName) {
+      return { error: 'اسم أحد الملفات غير صالح' };
+    }
+    const lower = cleanName.toLowerCase();
+    if (seen.has(lower)) {
+      return { error: `اسم الملف مكرر: ${cleanName}` };
+    }
+    seen.add(lower);
+
+    const source: 'platform' | 'device' = raw?.source === 'platform' ? 'platform' : 'device';
+    const hasContent = typeof raw?.content === 'string';
+    const hasDataUrl = typeof raw?.data_url === 'string' && raw.data_url.length > 0;
+
+    if (!hasContent && !hasDataUrl) {
+      return { error: `الملف ${cleanName} فارغ أو غير صالح` };
+    }
+
+    let sizeBytes = 0;
+    const item: {
+      name: string;
+      language: string;
+      source: 'platform' | 'device';
+      content?: string;
+      data_url?: string;
+      mime_type?: string;
+      size_bytes: number;
+    } = {
+      name: cleanName,
+      language: typeof raw?.language === 'string' && raw.language ? raw.language : inferCodeFileLanguage(cleanName),
+      source,
+      size_bytes: 0,
+    };
+
+    if (hasDataUrl) {
+      const dataUrl = String(raw.data_url).trim();
+      if (!SAFE_UPLOAD_DATA_URL_RE.test(dataUrl)) {
+        return { error: `نوع الملف غير مسموح به للرفع: ${cleanName}` };
+      }
+      sizeBytes = Math.ceil((dataUrl.length * 3) / 4);
+      item.data_url = dataUrl;
+      item.mime_type = typeof raw?.mime_type === 'string' ? raw.mime_type.slice(0, 120) : '';
+    } else {
+      const content = String(raw.content || '');
+      sizeBytes = Buffer.byteLength(content, 'utf8');
+      item.content = content;
+      item.mime_type = 'text/plain';
+    }
+
+    totalBytes += sizeBytes;
+    if (totalBytes > 4_500_000) {
+      return { error: 'إجمالي حجم الملفات يتجاوز الحد الأقصى (4.5 ميجابايت)' };
+    }
+    item.size_bytes = sizeBytes;
+    out.push(item);
+  }
+
+  return { files: out };
+}
+
+app.post('/api/lessons/:id/file-submission', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const lessonId = Number(req.params.id);
+  const lesson = db
+    .prepare('SELECT id, course_id, is_free_preview, allow_student_upload FROM lessons WHERE id = ?')
+    .get(lessonId) as any;
+  if (!lesson) {
+    res.status(404).json({ error: 'Lesson not found' });
+    return;
+  }
+
+  const rawCourse = db.prepare('SELECT * FROM courses WHERE id = ?').get(lesson.course_id) as any;
+  const course = rawCourse ? resolveCoursePricing(rawCourse) : null;
+  const isStaff = req.user!.role === 'super_admin' || req.user!.role === 'supervisor';
+  const enrolled = db
+    .prepare("SELECT id FROM enrollments WHERE user_id = ? AND course_id = ? AND status = 'active'")
+    .get(req.user!.id, lesson.course_id);
+
+  if (!isStaff && !course?.is_free && !enrolled && !lesson.is_free_preview) {
+    res.status(403).json({ error: 'You are not enrolled in this course' });
+    return;
+  }
+
+  if (!isStaff && !lesson.allow_student_upload) {
+    res.status(403).json({ error: 'File uploads are not enabled for this lesson' });
+    return;
+  }
+
+  const parsed = sanitizeSubmittedFilesList(req.body?.files);
+  if (!parsed.files) {
+    res.status(400).json({ error: parsed.error || 'Invalid files' });
+    return;
+  }
+  const studentNote = String(req.body?.student_note || '').trim().slice(0, 1000);
+
+  db.prepare(
+    `INSERT INTO lesson_file_submissions (
+      lesson_id, user_id, files_json, student_note, admin_feedback, status, submitted_at, reviewed_at
+    ) VALUES (?, ?, ?, ?, '', 'submitted', datetime('now'), NULL)
+    ON CONFLICT(lesson_id, user_id) DO UPDATE SET
+      files_json = excluded.files_json,
+      student_note = excluded.student_note,
+      admin_feedback = '',
+      status = 'submitted',
+      submitted_at = datetime('now'),
+      reviewed_at = NULL`
+  ).run(lessonId, req.user!.id, JSON.stringify(parsed.files), studentNote);
+
+  const row = db
+    .prepare('SELECT * FROM lesson_file_submissions WHERE lesson_id = ? AND user_id = ?')
+    .get(lessonId, req.user!.id) as any;
+
+  res.json({
+    submission: {
+      id: row.id,
+      lesson_id: row.lesson_id,
+      user_id: row.user_id,
+      files: parsed.files,
+      student_note: row.student_note || '',
+      admin_feedback: row.admin_feedback || '',
+      status: row.status,
+      submitted_at: row.submitted_at,
+      reviewed_at: row.reviewed_at,
+    },
   });
 });
 
@@ -2360,18 +2545,30 @@ function sanitizeWorkspaceFilename(raw: unknown): string | null {
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
   if (!cleaned || cleaned.length > 100) return null;
   if (cleaned.includes('..') || cleaned.includes('//')) return null;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(cleaned)) return null;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._+/-]*$/.test(cleaned)) return null;
   return cleaned;
 }
 
 function inferCodeFileLanguage(filename: string): string {
   const lower = filename.toLowerCase();
-  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
-  if (lower.endsWith('.css')) return 'css';
-  if (lower.endsWith('.py')) return 'python';
-  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.cxx') || lower.endsWith('.h') || lower.endsWith('.hpp')) return 'cpp';
-  if (lower.endsWith('.json')) return 'json';
-  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text';
+  if (['.html', '.htm', '.xhtml'].some((e) => lower.endsWith(e))) return 'html';
+  if (['.css', '.scss', '.sass', '.less'].some((e) => lower.endsWith(e))) return 'css';
+  if (['.py', '.pyw', '.pyi'].some((e) => lower.endsWith(e))) return 'python';
+  if (
+    ['.cpp', '.cc', '.cxx', '.c++', '.cp', '.c', '.ino', '.h', '.hpp', '.hh', '.hxx', '.h++', '.inl'].some((e) =>
+      lower.endsWith(e)
+    )
+  ) {
+    return 'cpp';
+  }
+  if (['.json', '.jsonc', '.geojson'].some((e) => lower.endsWith(e))) return 'json';
+  if (
+    ['.txt', '.md', '.markdown', '.csv', '.xml', '.svg', '.yaml', '.yml', '.sql', '.env', '.ini', '.conf', '.log'].some(
+      (e) => lower.endsWith(e)
+    )
+  ) {
+    return 'text';
+  }
   return 'javascript';
 }
 
@@ -3593,6 +3790,9 @@ app.get('/api/admin/courses/:id/lessons', requireStaff(), (req: AuthenticatedReq
         ...l,
         attachment_name: l.attachment_name || '',
         attachment_data: l.attachment_data || '',
+        allow_student_upload: Boolean(l.allow_student_upload),
+        upload_instructions_ar: l.upload_instructions_ar || '',
+        upload_instructions_en: l.upload_instructions_en || '',
         is_free_preview: Boolean(l.is_free_preview),
         require_previous: Boolean(l.require_previous),
         unlock_after_days: Number(l.unlock_after_days) || 0,
@@ -3632,6 +3832,9 @@ app.post('/api/admin/lessons', requireStaff('manage_courses'), (req: Authenticat
     video_url,
     attachment_name,
     attachment_data,
+    allow_student_upload,
+    upload_instructions_ar,
+    upload_instructions_en,
     duration_minutes,
     code_language,
     starter_code,
@@ -3668,9 +3871,11 @@ app.post('/api/admin/lessons', requireStaff('manage_courses'), (req: Authenticat
     .prepare(
       `INSERT INTO lessons (
         course_id, order_index, title_ar, title_en, content_ar, content_en,
-        video_url, attachment_name, attachment_data, duration_minutes, code_language,
+        video_url, attachment_name, attachment_data,
+        allow_student_upload, upload_instructions_ar, upload_instructions_en,
+        duration_minutes, code_language,
         starter_code, solution_code, is_free_preview, require_previous, unlock_after_days
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       Number(course_id),
@@ -3682,6 +3887,9 @@ app.post('/api/admin/lessons', requireStaff('manage_courses'), (req: Authenticat
       vUrl,
       cleanAttachName,
       cleanAttachData,
+      allow_student_upload ? 1 : 0,
+      String(upload_instructions_ar || '').trim().slice(0, 500),
+      String(upload_instructions_en || '').trim().slice(0, 500),
       Math.max(1, Number(duration_minutes) || 15),
       ['javascript', 'html', 'css', 'python', 'cpp'].includes(code_language) ? code_language : 'javascript',
       String(starter_code || ''),
@@ -3708,6 +3916,9 @@ app.put('/api/admin/lessons/:id', requireStaff('manage_courses'), (req: Authenti
     video_url,
     attachment_name,
     attachment_data,
+    allow_student_upload,
+    upload_instructions_ar,
+    upload_instructions_en,
     duration_minutes,
     code_language,
     starter_code,
@@ -3734,7 +3945,9 @@ app.put('/api/admin/lessons/:id', requireStaff('manage_courses'), (req: Authenti
   db.prepare(
     `UPDATE lessons SET
       order_index = ?, title_ar = ?, title_en = ?, content_ar = ?, content_en = ?,
-      video_url = ?, attachment_name = ?, attachment_data = ?, duration_minutes = ?,
+      video_url = ?, attachment_name = ?, attachment_data = ?,
+      allow_student_upload = ?, upload_instructions_ar = ?, upload_instructions_en = ?,
+      duration_minutes = ?,
       code_language = ?, starter_code = ?, solution_code = ?,
       is_free_preview = ?, require_previous = ?, unlock_after_days = ?
      WHERE id = ?`
@@ -3747,6 +3960,9 @@ app.put('/api/admin/lessons/:id', requireStaff('manage_courses'), (req: Authenti
     vUrl,
     cleanAttachName,
     cleanAttachData,
+    allow_student_upload ? 1 : 0,
+    String(upload_instructions_ar || '').trim().slice(0, 500),
+    String(upload_instructions_en || '').trim().slice(0, 500),
     Math.max(1, Number(duration_minutes) || 15),
     ['javascript', 'html', 'css', 'python', 'cpp'].includes(code_language) ? code_language : 'javascript',
     String(starter_code || ''),
@@ -3857,6 +4073,69 @@ app.post('/api/admin/exam-submissions/:id/grade', requireStaff('manage_courses')
   res.json({ ok: true });
 });
 
+app.get('/api/admin/lessons/:id/file-submissions', requireStaff('manage_courses'), (req: AuthenticatedRequest, res: Response) => {
+  const lessonId = Number(req.params.id);
+  const rows = db
+    .prepare(
+      `SELECT f.*, u.full_name as student_name, u.email as student_email, u.phone as student_phone
+       FROM lesson_file_submissions f
+       JOIN users u ON u.id = f.user_id
+       WHERE f.lesson_id = ?
+       ORDER BY f.submitted_at DESC`
+    )
+    .all(lessonId) as any[];
+
+  res.json({
+    submissions: rows.map((r) => {
+      let files: any[] = [];
+      try {
+        files = JSON.parse(r.files_json || '[]');
+      } catch {
+        files = [];
+      }
+      return {
+        id: r.id,
+        lesson_id: r.lesson_id,
+        user_id: r.user_id,
+        student_name: r.student_name,
+        student_email: r.student_email,
+        student_phone: r.student_phone || '',
+        files: Array.isArray(files) ? files : [],
+        student_note: r.student_note || '',
+        admin_feedback: r.admin_feedback || '',
+        status: r.status,
+        submitted_at: r.submitted_at,
+        reviewed_at: r.reviewed_at,
+      };
+    }),
+  });
+});
+
+app.post('/api/admin/file-submissions/:id/review', requireStaff('manage_courses'), (req: AuthenticatedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const sub = db.prepare('SELECT * FROM lesson_file_submissions WHERE id = ?').get(id) as any;
+  if (!sub) {
+    res.status(404).json({ error: 'Submission not found' });
+    return;
+  }
+  const feedback = String(req.body?.admin_feedback || '').trim().slice(0, 1000);
+  db.prepare(
+    `UPDATE lesson_file_submissions
+     SET admin_feedback = ?, status = 'reviewed', reviewed_at = datetime('now')
+     WHERE id = ?`
+  ).run(feedback, id);
+
+  logStaffActivity(
+    req.user!,
+    'review_file_submission',
+    'file_submission',
+    id,
+    `مراجعة ملفات الطالب #${sub.user_id} للدرس #${sub.lesson_id}`,
+    `Reviewed student #${sub.user_id} file submission for lesson #${sub.lesson_id}`
+  );
+  res.json({ ok: true });
+});
+
 app.post('/api/admin/lessons/:id/move', requireStaff('manage_courses'), (req: AuthenticatedRequest, res: Response) => {
   const id = Number(req.params.id);
   const { direction } = req.body || {};
@@ -3952,6 +4231,109 @@ app.get('/api/admin/students', requireStaff('manage_students'), (req: Authentica
   const deletedRecords = students.filter((s) => Boolean(s.deleted_at)).map(buildRecord);
 
   res.json({ students: activeRecords, pendingStudents: pendingRecords, deletedStudents: deletedRecords, canViewPasswords });
+});
+
+app.get('/api/admin/students/:id/files', requireStaff('manage_students'), (req: AuthenticatedRequest, res: Response) => {
+  const studentId = Number(req.params.id);
+  const student = db
+    .prepare("SELECT id, full_name, email, phone FROM users WHERE id = ? AND role = 'student'")
+    .get(studentId) as any;
+  if (!student) {
+    res.status(404).json({ error: 'Student not found' });
+    return;
+  }
+
+  const wsRows = db
+    .prepare(
+      `SELECT project_key, title, scope, lesson_id, entry_file, files_json, updated_at
+       FROM student_code_workspaces
+       WHERE user_id = ?
+       ORDER BY updated_at DESC`
+    )
+    .all(studentId) as any[];
+
+  const workspaces = wsRows.map((r) => {
+    let files: any[] = [];
+    try {
+      files = JSON.parse(r.files_json || '[]');
+    } catch {
+      files = [];
+    }
+    return {
+      project_key: r.project_key,
+      title: r.title,
+      scope: r.scope,
+      lesson_id: r.lesson_id !== null && r.lesson_id !== undefined ? Number(r.lesson_id) : null,
+      entry_file: r.entry_file,
+      files: Array.isArray(files) ? files : [],
+      updated_at: r.updated_at,
+    };
+  });
+
+  const subRows = db
+    .prepare(
+      `SELECT f.*, l.title_ar as lesson_title_ar, l.title_en as lesson_title_en, l.course_id,
+              c.title_ar as course_title_ar, c.title_en as course_title_en
+       FROM lesson_file_submissions f
+       JOIN lessons l ON l.id = f.lesson_id
+       JOIN courses c ON c.id = l.course_id
+       WHERE f.user_id = ?
+       ORDER BY f.submitted_at DESC`
+    )
+    .all(studentId) as any[];
+
+  const lesson_submissions = subRows.map((r) => {
+    let files: any[] = [];
+    try {
+      files = JSON.parse(r.files_json || '[]');
+    } catch {
+      files = [];
+    }
+    return {
+      id: r.id,
+      lesson_id: r.lesson_id,
+      course_id: r.course_id,
+      lesson_title_ar: r.lesson_title_ar,
+      lesson_title_en: r.lesson_title_en,
+      course_title_ar: r.course_title_ar,
+      course_title_en: r.course_title_en,
+      user_id: r.user_id,
+      student_name: student.full_name,
+      student_email: student.email,
+      student_phone: student.phone || '',
+      files: Array.isArray(files) ? files : [],
+      student_note: r.student_note || '',
+      admin_feedback: r.admin_feedback || '',
+      status: r.status,
+      submitted_at: r.submitted_at,
+      reviewed_at: r.reviewed_at,
+    };
+  });
+
+  const codeRows = db
+    .prepare(
+      `SELECT p.lesson_id, p.course_id, p.last_code, p.code_runs, p.updated_at,
+              l.title_ar as lesson_title_ar, l.title_en as lesson_title_en, l.code_language,
+              c.title_ar as course_title_ar, c.title_en as course_title_en
+       FROM lesson_progress p
+       JOIN lessons l ON l.id = p.lesson_id
+       JOIN courses c ON c.id = p.course_id
+       WHERE p.user_id = ? AND p.last_code IS NOT NULL AND TRIM(p.last_code) != ''
+       ORDER BY p.updated_at DESC`
+    )
+    .all(studentId) as any[];
+
+  res.json({
+    student: {
+      id: student.id,
+      full_name: student.full_name,
+      email: student.email,
+      phone: student.phone || '',
+    },
+    workspaces,
+    lesson_submissions,
+    lesson_progress_codes: codeRows,
+  });
 });
 
 app.post('/api/admin/students', requireStaff('manage_students'), (req: AuthenticatedRequest, res: Response) => {

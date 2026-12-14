@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { CodeLanguage, CodeWorkspaceFile } from '../types.ts';
+import type { CodeLanguage, CodeWorkspaceFile, LessonSubmittedFile } from '../types.ts';
 
 export type WorkspaceFileLanguage = CodeLanguage | 'json' | 'text';
 
@@ -88,22 +88,50 @@ int main() {
 }`,
 };
 
-export function inferLanguageFromFilename(filename: string): WorkspaceFileLanguage {
+export const CPP_HEADER_EXTENSIONS = ['.h', '.hpp', '.hh', '.hxx', '.h++', '.inl'] as const;
+export const CPP_SOURCE_EXTENSIONS = ['.cpp', '.cc', '.cxx', '.c++', '.cp', '.c', '.ino'] as const;
+export const HTML_EXTENSIONS = ['.html', '.htm', '.xhtml'] as const;
+export const CSS_EXTENSIONS = ['.css', '.scss', '.sass', '.less'] as const;
+export const JS_EXTENSIONS = ['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx'] as const;
+export const PY_EXTENSIONS = ['.py', '.pyw', '.pyi'] as const;
+export const JSON_EXTENSIONS = ['.json', '.jsonc', '.geojson'] as const;
+export const TEXT_EXTENSIONS = [
+  '.txt',
+  '.md',
+  '.markdown',
+  '.csv',
+  '.xml',
+  '.svg',
+  '.yaml',
+  '.yml',
+  '.sql',
+  '.env',
+  '.ini',
+  '.conf',
+  '.log',
+] as const;
+
+function hasAnyExtension(filename: string, exts: readonly string[]): boolean {
   const lower = filename.trim().toLowerCase();
-  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
-  if (lower.endsWith('.css')) return 'css';
-  if (lower.endsWith('.py')) return 'python';
-  if (
-    lower.endsWith('.cpp') ||
-    lower.endsWith('.cc') ||
-    lower.endsWith('.cxx') ||
-    lower.endsWith('.h') ||
-    lower.endsWith('.hpp')
-  ) {
-    return 'cpp';
-  }
-  if (lower.endsWith('.json')) return 'json';
-  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text';
+  return exts.some((ext) => lower.endsWith(ext));
+}
+
+export function isCppHeaderFilename(filename: string): boolean {
+  return hasAnyExtension(filename, CPP_HEADER_EXTENSIONS);
+}
+
+export function isCppSourceFilename(filename: string): boolean {
+  return hasAnyExtension(filename, CPP_SOURCE_EXTENSIONS);
+}
+
+export function inferLanguageFromFilename(filename: string): WorkspaceFileLanguage {
+  if (hasAnyExtension(filename, HTML_EXTENSIONS)) return 'html';
+  if (hasAnyExtension(filename, CSS_EXTENSIONS)) return 'css';
+  if (hasAnyExtension(filename, PY_EXTENSIONS)) return 'python';
+  if (isCppSourceFilename(filename) || isCppHeaderFilename(filename)) return 'cpp';
+  if (hasAnyExtension(filename, JSON_EXTENSIONS)) return 'json';
+  if (hasAnyExtension(filename, TEXT_EXTENSIONS)) return 'text';
+  if (hasAnyExtension(filename, JS_EXTENSIONS)) return 'javascript';
   return 'javascript';
 }
 
@@ -119,13 +147,12 @@ export function sanitizeClientFilename(raw: string): string | null {
   const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
   if (!cleaned || cleaned.length > 100) return null;
   if (cleaned.includes('..') || cleaned.includes('//')) return null;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(cleaned)) return null;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._+/-]*$/.test(cleaned)) return null;
   return cleaned;
 }
 
 export function getDefaultTemplateForFilename(filename: string): string {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+  if (hasAnyExtension(filename, HTML_EXTENSIONS)) {
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -142,7 +169,7 @@ export function getDefaultTemplateForFilename(filename: string): string {
 </body>
 </html>`;
   }
-  if (lower.endsWith('.css')) {
+  if (hasAnyExtension(filename, CSS_EXTENSIONS)) {
     return `/* Styles in ${filename} */
 body {
   font-family: system-ui, sans-serif;
@@ -157,13 +184,13 @@ body {
   padding: 20px;
 }`;
   }
-  if (lower.endsWith('.py')) {
+  if (hasAnyExtension(filename, PY_EXTENSIONS)) {
     return `# Module: ${filename}
 def greet(name):
   return "Hello, " + name + "!"
 `;
   }
-  if (lower.endsWith('.h') || lower.endsWith('.hpp')) {
+  if (isCppHeaderFilename(filename)) {
     return `#pragma once
 // Header: ${filename}
 int addNumbers(int a, int b) {
@@ -171,7 +198,7 @@ int addNumbers(int a, int b) {
 }
 `;
   }
-  if (lower.endsWith('.cpp') || lower.endsWith('.cc')) {
+  if (isCppSourceFilename(filename)) {
     return `#include <iostream>
 using namespace std;
 
@@ -181,14 +208,14 @@ int main() {
 }
 `;
   }
-  if (lower.endsWith('.json')) {
+  if (hasAnyExtension(filename, JSON_EXTENSIONS)) {
     return `{
   "app": "Code Pack AI",
   "items": ["HTML", "CSS", "JavaScript", "Python", "C++"]
 }
 `;
   }
-  if (lower.endsWith('.txt') || lower.endsWith('.md')) {
+  if (hasAnyExtension(filename, TEXT_EXTENSIONS)) {
     return `Notes for ${filename}\n`;
   }
   return `// Module: ${filename}
@@ -226,7 +253,7 @@ export function getLinkSnippetForFile(targetFile: string, activeFile: CodeWorksp
     return `import { } from '${modPath}';`;
   }
   if (activeLang === 'python') {
-    const modName = targetFile.replace(/\.py$/i, '').replace(/\//g, '.');
+    const modName = targetFile.replace(/\.(py|pyw|pyi)$/i, '').replace(/\//g, '.');
     return `from ${modName} import *`;
   }
   if (activeLang === 'cpp') {
@@ -402,7 +429,7 @@ function transformModuleToCommonJs(code: string): string {
 }
 
 export function buildLinkedWebPreview(entryHtmlName: string, files: CodeWorkspaceFile[]): string {
-  const entry = resolveWorkspaceFile(files, entryHtmlName, undefined, ['.html', '.htm']);
+  const entry = resolveWorkspaceFile(files, entryHtmlName, undefined, [...HTML_EXTENSIONS]);
   if (!entry) {
     return '<!DOCTYPE html><html><body style="font-family:system-ui;padding:24px;">HTML file not found.</body></html>';
   }
@@ -414,7 +441,7 @@ export function buildLinkedWebPreview(entryHtmlName: string, files: CodeWorkspac
     if (!/rel\s*=\s*["']?stylesheet["']?/i.test(attrs)) return fullTag;
     const hrefMatch = attrs.match(/href\s*=\s*["']([^"']+)["']/i);
     if (!hrefMatch) return fullTag;
-    const matched = resolveWorkspaceFile(files, hrefMatch[1], entry.name, ['.css']);
+    const matched = resolveWorkspaceFile(files, hrefMatch[1], entry.name, [...CSS_EXTENSIONS]);
     if (!matched) return fullTag;
     return `<style data-workspace-file="${matched.name}">\n${matched.content}\n</style>`;
   });
@@ -434,7 +461,7 @@ export function buildLinkedWebPreview(entryHtmlName: string, files: CodeWorkspac
 
   // Inline <script src="..."> tags referencing workspace files
   html = html.replace(/<script\b([^>]*?)src\s*=\s*["']([^"']+)["']([^>]*)><\/script>/gi, (fullTag, pre, srcVal, post) => {
-    const matched = resolveWorkspaceFile(files, srcVal, entry.name, ['.js', '.mjs']);
+    const matched = resolveWorkspaceFile(files, srcVal, entry.name, [...JS_EXTENSIONS]);
     if (!matched) return fullTag;
     const isModule = /type\s*=\s*["']module["']/i.test(pre + ' ' + post);
     if (isModule || /\b(import|export)\b/.test(matched.content)) {
@@ -495,7 +522,20 @@ export function buildLinkedWebPreview(entryHtmlName: string, files: CodeWorkspac
       else stack.push(seg);
     }
     var joined = stack.join('/');
-    var candidates = [joined, joined + '.js', joined + '.json', clean.replace(/^\\.\\//, ''), clean.replace(/^\\.\\//, '') + '.js'];
+    var bare = clean.replace(/^\\.\\//, '');
+    var candidates = [
+      joined,
+      joined + '.js',
+      joined + '.mjs',
+      joined + '.cjs',
+      joined + '.jsx',
+      joined + '.ts',
+      joined + '.json',
+      bare,
+      bare + '.js',
+      bare + '.mjs',
+      bare + '.json',
+    ];
     for (var k = 0; k < candidates.length; k++) {
       if (Object.prototype.hasOwnProperty.call(__cjsFiles, candidates[k]) || Object.prototype.hasOwnProperty.call(__files, candidates[k])) {
         return candidates[k];
@@ -557,7 +597,7 @@ export function buildLinkedWebPreview(entryHtmlName: string, files: CodeWorkspac
     var href = el.getAttribute('href');
     if (!href || href.charAt(0) === '#' || /^(https?:|mailto:|tel:|javascript:)/i.test(href)) return;
     var resolved = __resolvePath(__currentPage, href);
-    if (resolved && /\\.html?$/i.test(resolved)) {
+    if (resolved && /\\.(html?|xhtml)$/i.test(resolved)) {
       ev.preventDefault();
       __post({ navigateHtml: resolved });
     }
@@ -593,7 +633,7 @@ export function runLinkedJavaScript(entryName: string, files: CodeWorkspaceFile[
       }),
   };
 
-  const entry = resolveWorkspaceFile(files, entryName, undefined, ['.js', '.mjs']);
+  const entry = resolveWorkspaceFile(files, entryName, undefined, [...JS_EXTENSIONS]);
   if (!entry) {
     return [{ kind: 'err', text: `Entry file not found: ${entryName}` }];
   }
@@ -604,7 +644,7 @@ export function runLinkedJavaScript(entryName: string, files: CodeWorkspaceFile[
     const cached = moduleCache.get(targetFile.name);
     if (cached) return cached.exports;
 
-    if (targetFile.language === 'json' || targetFile.name.toLowerCase().endsWith('.json')) {
+    if (targetFile.language === 'json' || hasAnyExtension(targetFile.name, JSON_EXTENSIONS)) {
       const parsed = JSON.parse(targetFile.content || '{}');
       moduleCache.set(targetFile.name, { exports: parsed });
       return parsed;
@@ -614,7 +654,7 @@ export function runLinkedJavaScript(entryName: string, files: CodeWorkspaceFile[
     moduleCache.set(targetFile.name, mod);
 
     const localRequire = (specifier: string) => {
-      const dep = resolveWorkspaceFile(files, specifier, targetFile.name, ['.js', '.mjs', '.json']);
+      const dep = resolveWorkspaceFile(files, specifier, targetFile.name, [...JS_EXTENSIONS, ...JSON_EXTENSIONS]);
       if (!dep) {
         throw new Error(`Module not found: "${specifier}" (imported from ${targetFile.name})`);
       }
@@ -762,8 +802,8 @@ export function runLinkedPython(entryName: string, files: CodeWorkspaceFile[]): 
   };
 
   const loadPyModule = (moduleSpec: string, fromFile: string): Record<string, any> => {
-    const relPath = moduleSpec.replace(/\./g, '/') + '.py';
-    const file = resolveWorkspaceFile(files, relPath, fromFile, ['.py']);
+    const relPath = moduleSpec.replace(/\./g, '/');
+    const file = resolveWorkspaceFile(files, relPath, fromFile, [...PY_EXTENSIONS]);
     if (!file) {
       throw new Error(`ModuleNotFoundError: No module named '${moduleSpec}'`);
     }
@@ -979,7 +1019,7 @@ export function runLinkedPython(entryName: string, files: CodeWorkspaceFile[]): 
   };
 
   try {
-    const entry = resolveWorkspaceFile(files, entryName, undefined, ['.py']);
+    const entry = resolveWorkspaceFile(files, entryName, undefined, [...PY_EXTENSIONS]);
     if (!entry) return { logs, error: `Entry file not found: ${entryName}` };
     const mainScope: PythonModuleScope = { env: {}, funcs: {} };
     execBlock(entry.content.split('\n'), mainScope, mainScope.env, entry.name);
@@ -991,6 +1031,7 @@ export function runLinkedPython(entryName: string, files: CodeWorkspaceFile[]): 
 
 function resolveCppIncludes(entryName: string, files: CodeWorkspaceFile[]): string {
   const included = new Set<string>();
+  const allCppExts = [...CPP_HEADER_EXTENSIONS, ...CPP_SOURCE_EXTENSIONS];
 
   const expandFile = (file: CodeWorkspaceFile): string => {
     if (included.has(file.name)) return '';
@@ -998,21 +1039,30 @@ function resolveCppIncludes(entryName: string, files: CodeWorkspaceFile[]): stri
     const lines = (file.content || '').split('\n');
     const out: string[] = [];
     for (const line of lines) {
-      const incMatch = line.trim().match(/^#include\s+"([^"]+)"/);
-      if (incMatch) {
-        const dep = resolveWorkspaceFile(files, incMatch[1], file.name, ['.h', '.hpp', '.cpp', '.cc']);
+      const trimmed = line.trim();
+      const quoteInc = trimmed.match(/^#include\s+"([^"]+)"/);
+      if (quoteInc) {
+        const dep = resolveWorkspaceFile(files, quoteInc[1], file.name, allCppExts);
         if (!dep) {
-          throw new Error(`Include file not found: "${incMatch[1]}" in ${file.name}`);
+          throw new Error(`Include file not found: "${quoteInc[1]}" in ${file.name}`);
         }
         out.push(expandFile(dep));
-      } else {
-        out.push(line);
+        continue;
       }
+      const angleInc = trimmed.match(/^#include\s+<([^>]+)>/);
+      if (angleInc) {
+        const localDep = resolveWorkspaceFile(files, angleInc[1], file.name, allCppExts);
+        if (localDep) {
+          out.push(expandFile(localDep));
+          continue;
+        }
+      }
+      out.push(line);
     }
     return out.join('\n');
   };
 
-  const entry = resolveWorkspaceFile(files, entryName, undefined, ['.cpp', '.cc', '.h', '.hpp']);
+  const entry = resolveWorkspaceFile(files, entryName, undefined, [...CPP_SOURCE_EXTENSIONS, ...CPP_HEADER_EXTENSIONS]);
   if (!entry) throw new Error(`Entry file not found: ${entryName}`);
   return expandFile(entry);
 }
@@ -1289,3 +1339,61 @@ export async function downloadFilesAsZip(projectTitle: string, files: CodeWorksp
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+
+export function isTextCodeFilename(filename: string): boolean {
+  return (
+    hasAnyExtension(filename, HTML_EXTENSIONS) ||
+    hasAnyExtension(filename, CSS_EXTENSIONS) ||
+    hasAnyExtension(filename, JS_EXTENSIONS) ||
+    hasAnyExtension(filename, PY_EXTENSIONS) ||
+    hasAnyExtension(filename, CPP_SOURCE_EXTENSIONS) ||
+    hasAnyExtension(filename, CPP_HEADER_EXTENSIONS) ||
+    hasAnyExtension(filename, JSON_EXTENSIONS) ||
+    hasAnyExtension(filename, TEXT_EXTENSIONS)
+  );
+}
+
+export const SAFE_BINARY_DATA_URL_RE =
+  /^data:(application\/pdf|application\/zip|application\/x-zip-compressed|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|text\/plain|image\/png|image\/jpeg|image\/jpg|image\/webp);base64,[A-Za-z0-9+/=]+$/;
+
+export function isSafePreviewImageUrl(dataUrl?: string): boolean {
+  if (!dataUrl) return false;
+  return /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl);
+}
+
+export function triggerSubmittedFileDownload(file: LessonSubmittedFile): void {
+  const downloadName = file.name.split('/').pop() || file.name;
+  if (file.data_url && SAFE_BINARY_DATA_URL_RE.test(file.data_url)) {
+    const a = document.createElement('a');
+    a.href = file.data_url;
+    a.download = downloadName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return;
+  }
+  triggerSingleFileDownload(file.name, file.content ?? '');
+}
+
+export async function downloadSubmittedFilesAsZip(title: string, files: LessonSubmittedFile[]): Promise<void> {
+  const zip = new JSZip();
+  for (const f of files) {
+    if (f.data_url && SAFE_BINARY_DATA_URL_RE.test(f.data_url)) {
+      const base64 = f.data_url.split(',')[1] || '';
+      zip.file(f.name, base64, { base64: true });
+    } else {
+      zip.file(f.name, f.content ?? '');
+    }
+  }
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const safeBase = title.replace(/[^a-zA-Z0-9\u0600-\u06FF_-]+/g, '-').replace(/^-+|-+$/g, '') || 'student-submission';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeBase}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+

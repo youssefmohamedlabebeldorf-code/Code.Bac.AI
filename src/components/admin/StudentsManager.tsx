@@ -18,16 +18,54 @@ import {
   Bell,
   Send,
   MessageSquare,
+  FolderOpen,
+  Download,
+  Package,
+  FileCode2,
+  Copy,
+  Check,
+  X,
+  Code2,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { t } from '../../lib/i18n.ts';
 import { apiFetch } from '../../lib/api.ts';
 import type {
   AdminStudentRecord,
+  CodeLanguage,
+  CodeWorkspaceProject,
   Course,
+  LessonFileSubmission,
+  LessonSubmittedFile,
   PasswordResetRequest,
   SentStudentNotificationBatch,
 } from '../../types.ts';
+import {
+  downloadFilesAsZip,
+  downloadSubmittedFilesAsZip,
+  getExtensionForLanguage,
+  isSafePreviewImageUrl,
+  triggerSingleFileDownload,
+  triggerSubmittedFileDownload,
+} from '../../utils/codeWorkspaceRunner.ts';
+
+interface StudentFilesResponse {
+  student: { id: number; full_name: string; email: string; phone: string };
+  workspaces: CodeWorkspaceProject[];
+  lesson_submissions: LessonFileSubmission[];
+  lesson_progress_codes: {
+    lesson_id: number;
+    course_id: number;
+    last_code: string;
+    code_runs: number;
+    updated_at: string;
+    lesson_title_ar: string;
+    lesson_title_en: string;
+    code_language: string;
+    course_title_ar: string;
+    course_title_en: string;
+  }[];
+}
 
 interface StudentsManagerProps {
   onOpenStudentChat?: (studentId: number) => void;
@@ -82,6 +120,17 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
   const [notifBody, setNotifBody] = useState('');
   const [notifSending, setNotifSending] = useState(false);
   const [confirmDeleteBatchId, setConfirmDeleteBatchId] = useState<string | null>(null);
+
+  // Student Files Inspection Modal
+  const [filesTarget, setFilesTarget] = useState<AdminStudentRecord | null>(null);
+  const [studentFilesData, setStudentFilesData] = useState<StudentFilesResponse | null>(null);
+  const [studentFilesLoading, setStudentFilesLoading] = useState(false);
+  const [filesTab, setFilesTab] = useState<'workspaces' | 'submissions' | 'lesson_codes'>('workspaces');
+  const [selectedWsKey, setSelectedWsKey] = useState<string>('');
+  const [selectedWsFileName, setSelectedWsFileName] = useState<string>('');
+  const [previewSubFile, setPreviewSubFile] = useState<{ subId: number; file: LessonSubmittedFile } | null>(null);
+  const [subFeedbackMap, setSubFeedbackMap] = useState<Record<number, string>>({});
+  const [copiedCodeKey, setCopiedCodeKey] = useState<string | null>(null);
 
   const loadData = async () => {
     try {
@@ -367,6 +416,50 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
       setConfirmDeleteBatchId(null);
       notify(lang === 'ar' ? 'تم حذف الإشعار المرسل' : 'Sent notification deleted', 'success');
       loadData();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const openStudentFilesModal = async (stu: AdminStudentRecord) => {
+    setFilesTarget(stu);
+    setStudentFilesLoading(true);
+    setPreviewSubFile(null);
+    try {
+      const data = await apiFetch<StudentFilesResponse>(`/api/admin/students/${stu.id}/files`);
+      setStudentFilesData(data);
+      const firstWs = data.workspaces?.[0];
+      setSelectedWsKey(firstWs?.project_key || '');
+      setSelectedWsFileName(firstWs?.entry_file || firstWs?.files?.[0]?.name || '');
+      const fbMap: Record<number, string> = {};
+      for (const s of data.lesson_submissions || []) {
+        fbMap[s.id] = s.admin_feedback || '';
+      }
+      setSubFeedbackMap(fbMap);
+      if ((data.lesson_submissions?.length || 0) > 0 && (data.workspaces?.length || 0) === 0) {
+        setFilesTab('submissions');
+      } else if ((data.workspaces?.length || 0) === 0 && (data.lesson_progress_codes?.length || 0) > 0) {
+        setFilesTab('lesson_codes');
+      } else {
+        setFilesTab('workspaces');
+      }
+    } catch (err: any) {
+      notify(err.message || 'Failed to load student files', 'error');
+      setFilesTarget(null);
+    } finally {
+      setStudentFilesLoading(false);
+    }
+  };
+
+  const handleSaveStudentSubReview = async (subId: number) => {
+    if (!filesTarget) return;
+    try {
+      await apiFetch(`/api/admin/file-submissions/${subId}/review`, {
+        method: 'POST',
+        body: JSON.stringify({ admin_feedback: subFeedbackMap[subId] ?? '' }),
+      });
+      notify(lang === 'ar' ? 'تم حفظ المراجعة للطالب' : 'Review saved', 'success');
+      openStudentFilesModal(filesTarget);
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -813,9 +906,18 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
                         <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
+                            onClick={() => openStudentFilesModal(stu)}
+                            title={lang === 'ar' ? 'عرض ملفات ومشاريع الطالب' : 'View Student Files & Projects'}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            <FolderOpen className="w-3.5 h-3.5" />
+                            <span>{lang === 'ar' ? 'ملفات الطالب' : 'Files'}</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => setPerfTarget(stu)}
                             title={lang === 'ar' ? 'الأداء وإهداء/سحب الدورات' : 'Performance & Courses'}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
                           >
                             <BarChart3 className="w-3.5 h-3.5" />
                             <span>{lang === 'ar' ? 'الدورات والأداء' : 'Courses'}</span>
@@ -1375,6 +1477,388 @@ export const StudentsManager: React.FC<StudentsManagerProps> = ({ onOpenStudentC
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Student Files & Workspaces Inspection Modal */}
+      {filesTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 flex items-center justify-center p-4">
+          <div className="w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+            <div className="flex items-start justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div>
+                <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {lang === 'ar' ? 'مجلد ملفات وأكواد الطالب' : 'Student Files & Workspaces'}
+                </div>
+                <h3 className="text-lg font-bold text-slate-900 dark:text-white mt-0.5">{filesTarget.full_name}</h3>
+                <p className="text-xs text-slate-500 tabular-nums" dir="ltr">
+                  {filesTarget.phone || filesTarget.email}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setFilesTarget(null);
+                  setStudentFilesData(null);
+                  setPreviewSubFile(null);
+                }}
+                className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {studentFilesLoading || !studentFilesData ? (
+              <div className="h-56 rounded-xl bg-slate-100 dark:bg-slate-800 animate-pulse" />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl w-fit">
+                  <button
+                    type="button"
+                    onClick={() => setFilesTab('workspaces')}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer tabular-nums ${
+                      filesTab === 'workspaces'
+                        ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {lang === 'ar'
+                      ? `مشاريع المحرر (${studentFilesData.workspaces.length})`
+                      : `Workspaces (${studentFilesData.workspaces.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilesTab('submissions')}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer tabular-nums ${
+                      filesTab === 'submissions'
+                        ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {lang === 'ar'
+                      ? `ملفات الدروس المرفوعة (${studentFilesData.lesson_submissions.length})`
+                      : `Lesson Uploads (${studentFilesData.lesson_submissions.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFilesTab('lesson_codes')}
+                    className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer tabular-nums ${
+                      filesTab === 'lesson_codes'
+                        ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {lang === 'ar'
+                      ? `أكواد الدروس المحفوظة (${studentFilesData.lesson_progress_codes.length})`
+                      : `Saved Lesson Code (${studentFilesData.lesson_progress_codes.length})`}
+                  </button>
+                </div>
+
+                {/* Tab 1: Multi-File Code Workspaces */}
+                {filesTab === 'workspaces' && (
+                  studentFilesData.workspaces.length === 0 ? (
+                    <p className="text-sm text-slate-500 text-center py-10">
+                      {lang === 'ar' ? 'لا توجد مشاريع محفوظة لهذا الطالب في محرر الأكواد بعد.' : 'No saved code workspaces for this student yet.'}
+                    </p>
+                  ) : (
+                    (() => {
+                      const activeWs =
+                        studentFilesData.workspaces.find((w) => w.project_key === selectedWsKey) ||
+                        studentFilesData.workspaces[0];
+                      const activeWsFile =
+                        activeWs.files.find((f) => f.name === selectedWsFileName) || activeWs.files[0];
+                      return (
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                          <div className="lg:col-span-4 space-y-3">
+                            <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden max-h-64 overflow-y-auto">
+                              {studentFilesData.workspaces.map((ws) => {
+                                const isSel = ws.project_key === activeWs.project_key;
+                                return (
+                                  <button
+                                    key={ws.project_key}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedWsKey(ws.project_key);
+                                      setSelectedWsFileName(ws.entry_file || ws.files[0]?.name || '');
+                                    }}
+                                    className={`w-full text-start p-3 text-xs space-y-1 transition-colors cursor-pointer ${
+                                      isSel ? 'bg-blue-50/70 dark:bg-blue-950/40' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                    }`}
+                                  >
+                                    <div className="font-bold text-slate-900 dark:text-white truncate">{ws.title}</div>
+                                    <div className="text-[11px] text-slate-500 tabular-nums">
+                                      {ws.scope === 'lesson' ? (lang === 'ar' ? 'محرر درس' : 'Lesson') : (lang === 'ar' ? 'ساحة التجربة' : 'Playground')} ·{' '}
+                                      {ws.files.length} {lang === 'ar' ? 'ملفات' : 'files'}
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                              <div className="px-3 py-2 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs font-semibold">
+                                <span>{lang === 'ar' ? 'ملفات المشروع' : 'Project Files'}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => downloadFilesAsZip(`${filesTarget.full_name}_${activeWs.title}`, activeWs.files)}
+                                  className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                                >
+                                  <Package className="w-3.5 h-3.5" />
+                                  <span>ZIP</span>
+                                </button>
+                              </div>
+                              <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-56 overflow-y-auto">
+                                {activeWs.files.map((wf) => (
+                                  <div
+                                    key={wf.name}
+                                    className={`px-3 py-2 flex items-center justify-between gap-2 text-xs ${
+                                      activeWsFile?.name === wf.name ? 'bg-blue-50/50 dark:bg-blue-950/30 font-semibold' : ''
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedWsFileName(wf.name)}
+                                      className="flex-1 min-w-0 text-start font-mono truncate cursor-pointer text-slate-800 dark:text-slate-200"
+                                      dir="ltr"
+                                    >
+                                      {wf.name}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerSingleFileDownload(wf.name, wf.content)}
+                                      className="p-1 text-slate-400 hover:text-blue-600 cursor-pointer shrink-0"
+                                      title={lang === 'ar' ? 'تنزيل الملف' : 'Download'}
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 overflow-hidden flex flex-col">
+                            {activeWsFile ? (
+                              <>
+                                <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 text-xs">
+                                  <div className="flex items-center gap-2 font-mono" dir="ltr">
+                                    <FileCode2 className="w-4 h-4 text-blue-400" />
+                                    <span className="font-semibold">{activeWsFile.name}</span>
+                                    <span className="text-slate-400 text-[11px] uppercase">({activeWsFile.language})</span>
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await navigator.clipboard.writeText(activeWsFile.content || '').catch(() => {});
+                                        const k = `ws_${activeWsFile.name}`;
+                                        setCopiedCodeKey(k);
+                                        setTimeout(() => setCopiedCodeKey(null), 1500);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                                    >
+                                      {copiedCodeKey === `ws_${activeWsFile.name}` ? (
+                                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>{lang === 'ar' ? 'نسخ' : 'Copy'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerSingleFileDownload(activeWsFile.name, activeWsFile.content)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>{lang === 'ar' ? 'تنزيل' : 'Download'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                                <pre dir="ltr" className="p-4 flex-1 max-h-[420px] overflow-auto font-mono text-xs leading-6 whitespace-pre-wrap">
+                                  <code>{activeWsFile.content || ''}</code>
+                                </pre>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  )
+                )}
+
+                {/* Tab 2: Lesson File Submissions */}
+                {filesTab === 'submissions' && (
+                  studentFilesData.lesson_submissions.length === 0 ? (
+                    <p className="text-sm text-slate-500 text-center py-10">
+                      {lang === 'ar' ? 'لم يقم الطالب برفع ملفات في أي درس حتى الآن.' : 'Student has not uploaded files to any lesson yet.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {studentFilesData.lesson_submissions.map((sub) => (
+                        <div key={sub.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-xs font-semibold text-blue-600 dark:text-blue-400">
+                                {lang === 'ar' ? sub.course_title_ar : sub.course_title_en}
+                              </div>
+                              <div className="font-bold text-sm text-slate-900 dark:text-white">
+                                {lang === 'ar' ? sub.lesson_title_ar : sub.lesson_title_en}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2.5 text-xs tabular-nums">
+                              <span className={sub.status === 'reviewed' ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-amber-600 dark:text-amber-400 font-semibold'}>
+                                {sub.status === 'reviewed' ? (lang === 'ar' ? 'تمت المراجعة' : 'Reviewed') : (lang === 'ar' ? 'بانتظار المراجعة' : 'Pending Review')}
+                              </span>
+                              <span className="text-slate-400">·</span>
+                              <span className="text-slate-500">{sub.submitted_at?.slice(0, 16).replace('T', ' ')}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadSubmittedFilesAsZip(
+                                    `${filesTarget.full_name}_${sub.lesson_title_en || 'lesson'}`,
+                                    sub.files
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-semibold cursor-pointer"
+                              >
+                                <Package className="w-3.5 h-3.5" />
+                                <span>ZIP</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {sub.student_note && (
+                            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 text-xs text-slate-700 dark:text-slate-300 whitespace-pre-wrap">
+                              <span className="font-bold">{lang === 'ar' ? 'ملاحظة الطالب: ' : 'Student Note: '}</span>
+                              {sub.student_note}
+                            </div>
+                          )}
+
+                          <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                            {sub.files.map((f) => {
+                              const isPrev = previewSubFile?.subId === sub.id && previewSubFile.file.name === f.name;
+                              const canPreview = typeof f.content === 'string' || isSafePreviewImageUrl(f.data_url);
+                              const bytes = f.size_bytes ?? (f.data_url ? f.data_url.length : (f.content || '').length);
+                              return (
+                                <div key={f.name} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                                  <div className="min-w-0 flex items-center gap-2">
+                                    <span className="font-mono font-semibold text-slate-900 dark:text-white truncate" dir="ltr">
+                                      {f.name}
+                                    </span>
+                                    <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
+                                      ({f.source === 'platform' ? (lang === 'ar' ? 'من المنصة' : 'Platform') : (lang === 'ar' ? 'من الجهاز' : 'Device')} ·{' '}
+                                      {bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`})
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    {canPreview && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setPreviewSubFile(isPrev ? null : { subId: sub.id, file: f })}
+                                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-semibold cursor-pointer"
+                                      >
+                                        {isPrev ? (lang === 'ar' ? 'إخفاء' : 'Hide') : (lang === 'ar' ? 'عرض' : 'View')}
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerSubmittedFileDownload(f)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold cursor-pointer"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                      <span>{lang === 'ar' ? 'تنزيل' : 'Download'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {previewSubFile && previewSubFile.subId === sub.id && (
+                            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 overflow-hidden">
+                              <div className="px-3.5 py-2 border-b border-slate-800 text-xs font-mono font-semibold" dir="ltr">
+                                {previewSubFile.file.name}
+                              </div>
+                              {isSafePreviewImageUrl(previewSubFile.file.data_url) ? (
+                                <div className="p-4 bg-slate-900 flex justify-center">
+                                  <img
+                                    src={previewSubFile.file.data_url}
+                                    alt={previewSubFile.file.name}
+                                    className="max-h-72 rounded-lg object-contain"
+                                  />
+                                </div>
+                              ) : (
+                                <pre dir="ltr" className="p-3.5 max-h-72 overflow-auto text-xs font-mono leading-6 whitespace-pre-wrap">
+                                  <code>{previewSubFile.file.content || ''}</code>
+                                </pre>
+                              )}
+                            </div>
+                          )}
+
+                          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-2">
+                            <input
+                              value={subFeedbackMap[sub.id] ?? ''}
+                              onChange={(e) => setSubFeedbackMap((prev) => ({ ...prev, [sub.id]: e.target.value }))}
+                              placeholder={lang === 'ar' ? 'ملاحظة المعلم للطالب...' : 'Instructor feedback...'}
+                              className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSaveStudentSubReview(sub.id)}
+                              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              {lang === 'ar' ? 'حفظ المراجعة' : 'Save Review'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {/* Tab 3: Saved Lesson Progress Code Snippets */}
+                {filesTab === 'lesson_codes' && (
+                  studentFilesData.lesson_progress_codes.length === 0 ? (
+                    <p className="text-sm text-slate-500 text-center py-10">
+                      {lang === 'ar' ? 'لا توجد أكواد محفوظة في الدروس لهذا الطالب بعد.' : 'No saved lesson code snippets found.'}
+                    </p>
+                  ) : (
+                    <div className="space-y-4">
+                      {studentFilesData.lesson_progress_codes.map((item) => {
+                        const ext = getExtensionForLanguage((item.code_language as CodeLanguage) || 'javascript');
+                        const fname = `lesson_${item.lesson_id}.${ext}`;
+                        return (
+                          <div key={item.lesson_id} className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+                            <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2">
+                                <Code2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                                <span className="font-bold text-slate-900 dark:text-white">
+                                  {lang === 'ar' ? item.course_title_ar : item.course_title_en} —{' '}
+                                  {lang === 'ar' ? item.lesson_title_ar : item.lesson_title_en}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2 tabular-nums">
+                                <span className="text-slate-500">{item.code_runs} runs</span>
+                                <button
+                                  type="button"
+                                  onClick={() => triggerSingleFileDownload(fname, item.last_code)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>{fname}</span>
+                                </button>
+                              </div>
+                            </div>
+                            <pre dir="ltr" className="p-3.5 max-h-60 overflow-auto bg-slate-950 text-slate-100 font-mono text-xs leading-6 whitespace-pre-wrap">
+                              <code>{item.last_code}</code>
+                            </pre>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

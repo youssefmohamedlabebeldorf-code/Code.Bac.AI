@@ -12,13 +12,35 @@ import {
   CheckSquare,
   Send,
   RotateCcw,
+  Upload,
+  FolderOpen,
+  FileCode2,
+  Trash2,
+  Download,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext.tsx';
 import { t } from '../lib/i18n.ts';
 import { apiFetch } from '../lib/api.ts';
-import type { CertificateRecord, Course, Lesson, LessonExamQuestion, LessonExamSubmission } from '../types.ts';
+import type {
+  CertificateRecord,
+  CodeWorkspaceFile,
+  CodeWorkspaceProject,
+  Course,
+  Lesson,
+  LessonExamQuestion,
+  LessonExamSubmission,
+  LessonFileSubmission,
+  LessonSubmittedFile,
+} from '../types.ts';
 import { CodePlayground } from '../components/CodePlayground.tsx';
 import { CertificateModal } from '../components/CertificateModal.tsx';
+import {
+  SAFE_BINARY_DATA_URL_RE,
+  inferLanguageFromFilename,
+  isTextCodeFilename,
+  sanitizeClientFilename,
+  triggerSubmittedFileDownload,
+} from '../utils/codeWorkspaceRunner.ts';
 
 interface CoursePlayerPageProps {
   courseId: number;
@@ -76,6 +98,15 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
   const [submittingExam, setSubmittingExam] = useState(false);
   const [retakingExam, setRetakingExam] = useState(false);
 
+  // Student lesson file upload / submission state
+  const [liveWorkspaceFiles, setLiveWorkspaceFiles] = useState<CodeWorkspaceFile[]>([]);
+  const [stagedFiles, setStagedFiles] = useState<LessonSubmittedFile[]>([]);
+  const [studentUploadNote, setStudentUploadNote] = useState('');
+  const [submittingFiles, setSubmittingFiles] = useState(false);
+  const [platformPickerOpen, setPlatformPickerOpen] = useState(false);
+  const [playgroundProjects, setPlaygroundProjects] = useState<CodeWorkspaceProject[]>([]);
+  const [loadingPlaygroundList, setLoadingPlaygroundList] = useState(false);
+
   const loadCourse = async () => {
     setLoading(true);
     try {
@@ -103,6 +134,9 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
   useEffect(() => {
     setRetakingExam(false);
     setExamAnswers(activeLesson?.exam_submission?.answers || {});
+    setStagedFiles(activeLesson?.student_file_submission?.files || []);
+    setStudentUploadNote(activeLesson?.student_file_submission?.student_note || '');
+    setPlatformPickerOpen(false);
   }, [activeLesson?.id]);
 
   const completedCount = lessons.filter((l) => l.completed).length;
@@ -196,6 +230,161 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
       setActiveCert(res.certificate);
     } catch (err: any) {
       notify(err.message, 'error');
+    }
+  };
+
+  const mergeStagedFiles = (incoming: LessonSubmittedFile[]) => {
+    setStagedFiles((prev) => {
+      const next = [...prev];
+      for (const f of incoming) {
+        if (next.length >= 20 && !next.some((x) => x.name.toLowerCase() === f.name.toLowerCase())) {
+          break;
+        }
+        const idx = next.findIndex((x) => x.name.toLowerCase() === f.name.toLowerCase());
+        if (idx >= 0) next[idx] = f;
+        else next.push(f);
+      }
+      return next;
+    });
+  };
+
+  const handleAttachCurrentWorkspace = () => {
+    if (liveWorkspaceFiles.length === 0) {
+      notify(lang === 'ar' ? 'لا توجد ملفات في محرر الدرس حالياً' : 'No files in current lesson editor', 'error');
+      return;
+    }
+    mergeStagedFiles(
+      liveWorkspaceFiles.map((f) => ({
+        name: f.name,
+        language: f.language,
+        source: 'platform' as const,
+        content: f.content,
+        size_bytes: (f.content || '').length,
+      }))
+    );
+    notify(
+      lang === 'ar'
+        ? `تم إرفاق ${liveWorkspaceFiles.length} ملف من محرر الدرس`
+        : `Attached ${liveWorkspaceFiles.length} file(s) from lesson editor`,
+      'success'
+    );
+  };
+
+  const handleTogglePlatformPicker = async () => {
+    const nextOpen = !platformPickerOpen;
+    setPlatformPickerOpen(nextOpen);
+    if (nextOpen && playgroundProjects.length === 0 && user) {
+      setLoadingPlaygroundList(true);
+      try {
+        const res = await apiFetch<{ workspaces: CodeWorkspaceProject[] }>('/api/student/code-workspaces?scope=playground');
+        setPlaygroundProjects(Array.isArray(res?.workspaces) ? res.workspaces : []);
+      } catch {
+        setPlaygroundProjects([]);
+      } finally {
+        setLoadingPlaygroundList(false);
+      }
+    }
+  };
+
+  const handleUploadFilesFromDevice = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const picked = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (picked.length === 0) return;
+
+    const added: LessonSubmittedFile[] = [];
+    for (const file of picked.slice(0, 15)) {
+      const cleanName = sanitizeClientFilename(file.name) || file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (!cleanName) continue;
+
+      if (isTextCodeFilename(cleanName)) {
+        if (file.size > 500_000) {
+          notify(
+            lang === 'ar' ? `الملف "${file.name}" يتجاوز 500 كيلوبايت` : `File "${file.name}" exceeds 500KB`,
+            'error'
+          );
+          continue;
+        }
+        const text = await file.text();
+        added.push({
+          name: cleanName,
+          language: inferLanguageFromFilename(cleanName),
+          source: 'device',
+          content: text,
+          size_bytes: text.length,
+        });
+      } else {
+        if (file.size > 3_200_000) {
+          notify(
+            lang === 'ar' ? `حجم الملف "${file.name}" يتجاوز 3.2 ميجابايت` : `File "${file.name}" exceeds 3.2MB`,
+            'error'
+          );
+          continue;
+        }
+        const dataUrl = await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(file);
+        });
+        if (!dataUrl || !SAFE_BINARY_DATA_URL_RE.test(dataUrl)) {
+          notify(
+            lang === 'ar'
+              ? `نوع الملف "${file.name}" غير مدعوم. المسموح: ملفات الكود والنصوص أو PDF, ZIP, DOC/DOCX, PNG/JPG/WebP`
+              : `Unsupported file "${file.name}". Allowed: code/text files or PDF, ZIP, DOC/DOCX, PNG/JPG/WebP`,
+            'error'
+          );
+          continue;
+        }
+        added.push({
+          name: cleanName,
+          language: 'text',
+          source: 'device',
+          data_url: dataUrl,
+          mime_type: file.type || 'application/octet-stream',
+          size_bytes: file.size,
+        });
+      }
+    }
+
+    if (added.length > 0) {
+      mergeStagedFiles(added);
+      notify(
+        lang === 'ar' ? `تم تجهيز ${added.length} ملف من جهازك للإرسال` : `Added ${added.length} file(s) from device`,
+        'success'
+      );
+    }
+  };
+
+  const handleSubmitLessonFiles = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeLesson || !user) return;
+    if (stagedFiles.length === 0) {
+      notify(lang === 'ar' ? 'أرفق ملفاً واحداً على الأقل قبل التسليم' : 'Attach at least one file before submitting', 'error');
+      return;
+    }
+    setSubmittingFiles(true);
+    try {
+      const res = await apiFetch<{ submission: LessonFileSubmission }>(
+        `/api/lessons/${activeLesson.id}/file-submission`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            files: stagedFiles,
+            student_note: studentUploadNote,
+          }),
+        }
+      );
+      setLessons((prev) =>
+        prev.map((l) => (l.id === activeLesson.id ? { ...l, student_file_submission: res.submission } : l))
+      );
+      notify(
+        lang === 'ar' ? 'تم رفع وتسليم ملفاتك للمعلم بنجاح' : 'Your files were submitted successfully',
+        'success'
+      );
+    } catch (err: any) {
+      notify(err.message || 'Failed to submit files', 'error');
+    } finally {
+      setSubmittingFiles(false);
     }
   };
 
@@ -733,9 +922,300 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
                   initialCode={activeLesson.last_code ?? activeLesson.starter_code}
                   language={activeLesson.code_language}
                   onCodeRun={(code) => handleCodeRun(activeLesson, code)}
+                  onWorkspaceFilesChange={(files) => setLiveWorkspaceFiles(files)}
                   heightClass="h-[430px]"
                 />
               </div>
+
+              {/* Per-Lesson Student File Upload & Submission (Platform Workspace + Local Device) */}
+              {activeLesson.allow_student_upload && (
+                <form
+                  onSubmit={handleSubmitLessonFiles}
+                  className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                    <div className="flex items-start gap-2.5">
+                      <Upload className="w-5 h-5 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+                      <div>
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                          {lang === 'ar' ? 'رفع وتسليم ملفات الدرس' : 'Submit Lesson Files'}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          {lang === 'ar'
+                            ? 'يمكنك إرفاق ملفاتك مباشرة من محرر المنصة أو رفع ملفات من جهازك.'
+                            : 'Attach files directly from the platform workspace or upload files from your computer.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {activeLesson.student_file_submission && (
+                      <div className="text-xs font-semibold tabular-nums">
+                        {activeLesson.student_file_submission.status === 'reviewed' ? (
+                          <span className="text-blue-600 dark:text-blue-400">
+                            {lang === 'ar' ? 'تمت المراجعة من المعلم' : 'Reviewed by Teacher'}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            {lang === 'ar' ? 'تم التسليم' : 'Submitted'}
+                          </span>
+                        )}
+                        <span className="text-slate-400 mx-1.5">·</span>
+                        <span className="text-slate-500">
+                          {activeLesson.student_file_submission.submitted_at?.slice(0, 16).replace('T', ' ')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {(activeLesson.upload_instructions_ar || activeLesson.upload_instructions_en) && (
+                    <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs sm:text-sm text-slate-700 dark:text-slate-300 whitespace-pre-line">
+                      {lang === 'ar'
+                        ? activeLesson.upload_instructions_ar || activeLesson.upload_instructions_en
+                        : activeLesson.upload_instructions_en || activeLesson.upload_instructions_ar}
+                    </div>
+                  )}
+
+                  {activeLesson.student_file_submission?.admin_feedback && (
+                    <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs sm:text-sm text-blue-900 dark:text-blue-200">
+                      <span className="font-bold">{lang === 'ar' ? 'ملاحظة المعلم: ' : 'Teacher Feedback: '}</span>
+                      {activeLesson.student_file_submission.admin_feedback}
+                    </div>
+                  )}
+
+                  {/* Source Action Controls */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleAttachCurrentWorkspace}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FileCode2 className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'ar'
+                          ? `إرفاق ملفات محرر الدرس (${liveWorkspaceFiles.length})`
+                          : `Attach Lesson Editor Files (${liveWorkspaceFiles.length})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleTogglePlatformPicker}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                      <span>{lang === 'ar' ? 'استيراد من مشاريعي بالمنصة' : 'Import from My Platform Projects'}</span>
+                    </button>
+
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{lang === 'ar' ? 'رفع ملفات من جهازك' : 'Upload from Computer'}</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept=".cpp,.cc,.cxx,.c,.ino,.h,.hpp,.hh,.hxx,.py,.pyw,.js,.mjs,.ts,.tsx,.jsx,.html,.htm,.css,.scss,.json,.txt,.md,.csv,.xml,.svg,.yaml,.yml,.sql,.pdf,.zip,.doc,.docx,.png,.jpg,.jpeg,.webp"
+                        onChange={handleUploadFilesFromDevice}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Platform Projects & Current Editor File Picker */}
+                  {platformPickerOpen && (
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 space-y-3">
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
+                        <span>{lang === 'ar' ? 'اختر ملفات من مشاريعك المحفوظة على المنصة' : 'Select Files from Saved Platform Projects'}</span>
+                        <button
+                          type="button"
+                          onClick={() => setPlatformPickerOpen(false)}
+                          className="text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                        >
+                          {lang === 'ar' ? 'إغلاق' : 'Close'}
+                        </button>
+                      </div>
+
+                      {loadingPlaygroundList ? (
+                        <div className="h-16 rounded-lg bg-slate-200 dark:bg-slate-800 animate-pulse" />
+                      ) : (
+                        <div className="space-y-2.5 max-h-60 overflow-y-auto">
+                          {liveWorkspaceFiles.length > 0 && (
+                            <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+                              <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                {lang === 'ar' ? 'ملفات محرر الدرس الحالي' : 'Current Lesson Editor'}
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {liveWorkspaceFiles.map((wf) => (
+                                  <button
+                                    key={`cur_${wf.name}`}
+                                    type="button"
+                                    onClick={() =>
+                                      mergeStagedFiles([
+                                        {
+                                          name: wf.name,
+                                          language: wf.language,
+                                          source: 'platform',
+                                          content: wf.content,
+                                          size_bytes: (wf.content || '').length,
+                                        },
+                                      ])
+                                    }
+                                    className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-xs font-mono text-slate-800 dark:text-slate-200 cursor-pointer"
+                                  >
+                                    + {wf.name}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {playgroundProjects.length === 0 ? (
+                            <p className="text-xs text-slate-500">
+                              {lang === 'ar'
+                                ? 'لا توجد مشاريع إضافية محفوظة في محرر الأكواد العام بعد.'
+                                : 'No extra saved Playground projects found yet.'}
+                            </p>
+                          ) : (
+                            playgroundProjects.map((proj) => (
+                              <div
+                                key={proj.project_key}
+                                className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                              >
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="font-bold text-slate-900 dark:text-white">{proj.title}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      mergeStagedFiles(
+                                        proj.files.map((wf) => ({
+                                          name: wf.name,
+                                          language: wf.language,
+                                          source: 'platform',
+                                          content: wf.content,
+                                          size_bytes: (wf.content || '').length,
+                                        }))
+                                      )
+                                    }
+                                    className="text-blue-600 dark:text-blue-400 font-semibold hover:underline cursor-pointer"
+                                  >
+                                    {lang === 'ar' ? 'إرفاق المشروع بالكامل' : 'Attach Entire Project'}
+                                  </button>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {proj.files.map((wf) => (
+                                    <button
+                                      key={`${proj.project_key}_${wf.name}`}
+                                      type="button"
+                                      onClick={() =>
+                                        mergeStagedFiles([
+                                          {
+                                            name: wf.name,
+                                            language: wf.language,
+                                            source: 'platform',
+                                            content: wf.content,
+                                            size_bytes: (wf.content || '').length,
+                                          },
+                                        ])
+                                      }
+                                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:border-blue-500 text-xs font-mono text-slate-800 dark:text-slate-200 cursor-pointer"
+                                    >
+                                      + {wf.name}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Staged / Submitted Files List */}
+                  {stagedFiles.length === 0 ? (
+                    <div className="p-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 text-center text-xs text-slate-500 dark:text-slate-400">
+                      {lang === 'ar'
+                        ? 'لم تُرفق ملفات بعد — اختر ملفات من محرر المنصة أو ارفعها من جهازك.'
+                        : 'No files attached yet — attach from workspace or upload from your computer.'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                      {stagedFiles.map((f) => {
+                        const bytes = f.size_bytes ?? (f.data_url ? f.data_url.length : (f.content || '').length);
+                        return (
+                          <div
+                            key={f.name}
+                            className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs bg-white dark:bg-slate-900"
+                          >
+                            <div className="min-w-0 flex items-center gap-2.5">
+                              <FileCode2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                              <div className="min-w-0">
+                                <div className="font-mono font-semibold text-slate-900 dark:text-white truncate" dir="ltr">
+                                  {f.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 tabular-nums flex items-center gap-1.5">
+                                  <span>{f.source === 'platform' ? (lang === 'ar' ? 'من المنصة' : 'Platform') : (lang === 'ar' ? 'من الجهاز' : 'Device')}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`}</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => triggerSubmittedFileDownload(f)}
+                                title={lang === 'ar' ? 'تنزيل' : 'Download'}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setStagedFiles((prev) => prev.filter((x) => x.name !== f.name))}
+                                title={lang === 'ar' ? 'إزالة' : 'Remove'}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <textarea
+                      rows={2}
+                      maxLength={1000}
+                      value={studentUploadNote}
+                      onChange={(e) => setStudentUploadNote(e.target.value)}
+                      placeholder={lang === 'ar' ? 'ملاحظة للمعلم حول الملفات المرفوعة (اختياري)...' : 'Optional note for the instructor...'}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 tabular-nums">
+                        {lang === 'ar'
+                          ? `الملفات الجاهزة للتسليم: ${stagedFiles.length} / 20`
+                          : `Files staged: ${stagedFiles.length} / 20`}
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={submittingFiles || stagedFiles.length === 0}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>
+                          {submittingFiles
+                            ? '...'
+                            : activeLesson.student_file_submission
+                              ? lang === 'ar' ? 'تحديث الملفات المسلمة' : 'Update Submitted Files'
+                              : lang === 'ar' ? 'تسليم الملفات للمعلم' : 'Submit Files to Teacher'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
             </>
           )}
         </main>

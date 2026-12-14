@@ -13,6 +13,7 @@ export const BACKUP_TABLES = [
   'enrollments',
   'lesson_progress',
   'lesson_exam_submissions',
+  'lesson_file_submissions',
   'student_code_workspaces',
   'discount_codes',
   'payments',
