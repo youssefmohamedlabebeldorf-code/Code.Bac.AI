@@ -27,6 +27,7 @@ import {
   readSnapshotPayload,
   restoreFullBackup,
 } from './server/backup.ts';
+import { generateAndSaveSitemap } from './server/sitemap.ts';
 import type { SupervisorPermissions, UserProfile } from './src/types.ts';
 
 dotenv.config();
@@ -35,6 +36,7 @@ purgeExpiredDeletedAccounts();
 try {
   flushDatabaseWal('PASSIVE');
   createAutoSnapshot('startup');
+  generateAndSaveSitemap();
 } catch {
   // ignore non-fatal startup snapshot errors
 }
@@ -3099,6 +3101,7 @@ app.post('/api/admin/courses', requireStaff('manage_courses'), (req: Authenticat
 
   const newId = Number(result.lastInsertRowid);
   logStaffActivity(req.user!, 'create_course', 'course', newId, `إضافة دورة: ${String(title_ar).trim()}`, `Created course: ${String(title_en).trim()}`);
+  try { generateAndSaveSitemap(); } catch {}
   res.status(201).json({ id: newId });
 });
 
@@ -3203,6 +3206,7 @@ app.put('/api/admin/courses/:id', requireStaff('manage_courses'), (req: Authenti
   );
 
   logStaffActivity(req.user!, 'update_course', 'course', id, `تعديل دورة: ${String(title_ar || '').trim()}`, `Updated course: ${String(title_en || '').trim()}`);
+  try { generateAndSaveSitemap(); } catch {}
   res.json({ ok: true });
 });
 
@@ -3210,6 +3214,7 @@ app.delete('/api/admin/courses/:id', requireStaff('manage_courses'), (req: Authe
   const id = Number(req.params.id);
   db.prepare('DELETE FROM courses WHERE id = ?').run(id);
   logStaffActivity(req.user!, 'delete_course', 'course', id, `حذف دورة رقم #${id}`, `Deleted course #${id}`);
+  try { generateAndSaveSitemap(); } catch {}
   res.json({ ok: true });
 });
 
@@ -6098,6 +6103,21 @@ async function startServer() {
   app.use('/api', (err: any, _req: Request, res: Response, _next: NextFunction) => {
     const status = typeof err?.status === 'number' && err.status >= 400 ? err.status : 500;
     res.status(status).json({ error: err?.message || 'Internal server error' });
+  });
+
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    try {
+      const protocol = isHttpsRequest(req) ? 'https' : req.protocol;
+      const host = req.get('host') || 'ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app';
+      const origin = host.includes('localhost') || host.includes('127.0.0.1')
+        ? 'https://ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app'
+        : `${protocol}://${host}`;
+      const xml = generateAndSaveSitemap(origin);
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.send(xml);
+    } catch {
+      res.status(500).send('<!-- Error generating sitemap -->');
+    }
   });
 
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));
