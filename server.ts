@@ -28,7 +28,7 @@ import {
   readSnapshotPayload,
   restoreFullBackup,
 } from './server/backup.ts';
-import { generateAndSaveSitemap } from './server/sitemap.ts';
+import { generateAndSaveSitemap, generateAndSaveSitemapAsync } from './server/sitemap.ts';
 import type { SupervisorPermissions, UserProfile } from './src/types.ts';
 
 dotenv.config();
@@ -52,7 +52,13 @@ purgeExpiredDeletedAccounts();
 try {
   flushDatabaseWal('TRUNCATE');
   createAutoSnapshot('startup');
-  generateAndSaveSitemap();
+  generateAndSaveSitemapAsync().catch(() => {
+    try {
+      generateAndSaveSitemap();
+    } catch {
+      // ignore
+    }
+  });
 } catch {
   // ignore non-fatal startup snapshot errors
 }
@@ -6989,14 +6995,14 @@ async function startServer() {
     res.status(status).json({ error: err?.message || 'Internal server error' });
   });
 
-  app.get('/sitemap-new.xml', (req: Request, res: Response) => {
+  app.get('/sitemap-new.xml', async (req: Request, res: Response) => {
     try {
       const protocol = isHttpsRequest(req) ? 'https' : req.protocol;
       const host = req.get('host') || 'ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app';
       const origin = host.includes('localhost') || host.includes('127.0.0.1')
         ? 'https://ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app'
         : `${protocol}://${host}`;
-      const xml = generateAndSaveSitemap(origin);
+      const xml = await generateAndSaveSitemapAsync(origin);
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
       res.send(xml);
     } catch {

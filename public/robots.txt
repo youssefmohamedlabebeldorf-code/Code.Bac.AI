@@ -1,9 +1,11 @@
 User-agent: *
 Allow: /
 Allow: /courses
+Allow: /course/
 Allow: /playground
 Allow: /login
 Allow: /register
+Allow: /reset-password
 Allow: /settings
 
 Disallow: /admin

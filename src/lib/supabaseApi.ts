@@ -1827,6 +1827,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       certificate_text_en: String(body.certificate_text_en || ''),
     });
     await logActivity(user, 'create_course', 'course', Number(inserted[0].id), `إضافة دورة: ${body.title_ar}`, `Created course: ${body.title_en}`);
+    if (typeof window !== 'undefined') fetch('/sitemap-new.xml').catch(() => {});
     return { course: resolveCoursePricing(inserted[0]) } as T;
   }
 
@@ -1864,11 +1865,13 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         patch.promo_expires_at = new Date(Date.now() + promoDays * 24 * 60 * 60 * 1000).toISOString();
       }
       const updated = await sbUpdate('courses', { id: `eq.${cid}` }, patch);
+      if (typeof window !== 'undefined') fetch('/sitemap-new.xml').catch(() => {});
       return { course: resolveCoursePricing(updated[0]) } as T;
     }
     if (method === 'DELETE') {
       await sbDelete('courses', { id: `eq.${cid}` });
       await logActivity(user, 'delete_course', 'course', cid, 'حذف دورة نهائياً', 'Permanently deleted course');
+      if (typeof window !== 'undefined') fetch('/sitemap-new.xml').catch(() => {});
       return { ok: true } as T;
     }
   }

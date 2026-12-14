@@ -5,11 +5,24 @@ import { db } from './db.ts';
 const CANONICAL_BASE_URL =
   process.env.PUBLIC_APP_URL || 'https://ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app';
 
+const DEFAULT_SUPABASE_URL = 'https://woxwpxwtftpelbskmuug.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_R7IOk-rl5pYJlhXwyqK-Gw_IzekhR4V';
+
 interface SitemapUrl {
   loc: string;
   lastmod: string;
   changefreq: 'always' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'never';
   priority: string;
+}
+
+interface SitemapCourseRow {
+  id: number;
+  created_at?: string | null;
+}
+
+interface SitemapTrackRow {
+  id: number;
+  created_at?: string | null;
 }
 
 function formatDate(dateInput?: string | number | Date | null): string {
@@ -30,21 +43,103 @@ function formatDate(dateInput?: string | number | Date | null): string {
   return new Date().toISOString().split('T')[0];
 }
 
-export function generateSitemapXml(baseUrl?: string): string {
-  const origin = (baseUrl || CANONICAL_BASE_URL).replace(/\/+$/, '');
-  const serverToday = formatDate();
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
-  // Query published courses
-  let courses: { id: number; created_at?: string }[] = [];
+function getSupabaseRestBaseUrl(): string {
+  const raw = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || DEFAULT_SUPABASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+  if (!raw) return `${DEFAULT_SUPABASE_URL}/rest/v1`;
+  return raw.endsWith('/rest/v1') ? raw : `${raw}/rest/v1`;
+}
+
+function getSupabaseAnonKey(): string {
+  return (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY).trim();
+}
+
+function readLocalSqliteData(): { courses: SitemapCourseRow[]; tracks: SitemapTrackRow[] } {
+  let courses: SitemapCourseRow[] = [];
+  let tracks: SitemapTrackRow[] = [];
   try {
     courses = db
       .prepare('SELECT id, created_at FROM courses WHERE is_published = 1 ORDER BY id ASC')
-      .all() as { id: number; created_at?: string }[];
+      .all() as unknown as SitemapCourseRow[];
   } catch {
     // ignore if table error
   }
+  try {
+    tracks = db
+      .prepare('SELECT id, created_at FROM tracks ORDER BY id ASC')
+      .all() as unknown as SitemapTrackRow[];
+  } catch {
+    // ignore if table error
+  }
+  return { courses, tracks };
+}
 
-  // Get most recent content date for static roots
+async function fetchSupabasePublicData(): Promise<{
+  courses: SitemapCourseRow[];
+  tracks: SitemapTrackRow[];
+} | null> {
+  const restUrl = getSupabaseRestBaseUrl();
+  const anonKey = getSupabaseAnonKey();
+  if (!restUrl || !anonKey) return null;
+
+  try {
+    const headers = {
+      apikey: anonKey,
+      'Content-Type': 'application/json',
+    };
+    const [coursesRes, tracksRes] = await Promise.all([
+      fetch(`${restUrl}/courses?select=id,created_at&is_published=eq.true&order=id.asc`, {
+        headers,
+        signal: AbortSignal.timeout(3500),
+      }),
+      fetch(`${restUrl}/tracks?select=id,created_at&order=id.asc`, {
+        headers,
+        signal: AbortSignal.timeout(3500),
+      }),
+    ]);
+
+    if (!coursesRes.ok) return null;
+    const coursesJson = await coursesRes.json();
+    if (!Array.isArray(coursesJson)) return null;
+
+    let tracks: SitemapTrackRow[] = [];
+    if (tracksRes.ok) {
+      const tracksJson = await tracksRes.json();
+      if (Array.isArray(tracksJson)) {
+        tracks = tracksJson
+          .map((t: any) => ({ id: Number(t.id), created_at: t.created_at || null }))
+          .filter((t) => Number.isFinite(t.id) && t.id > 0);
+      }
+    }
+
+    const courses: SitemapCourseRow[] = coursesJson
+      .map((c: any) => ({ id: Number(c.id), created_at: c.created_at || null }))
+      .filter((c) => Number.isFinite(c.id) && c.id > 0);
+
+    return { courses, tracks };
+  } catch {
+    return null;
+  }
+}
+
+function buildSitemapXml(
+  baseUrl: string | undefined,
+  courses: SitemapCourseRow[],
+  tracks: SitemapTrackRow[]
+): string {
+  const origin = (baseUrl || CANONICAL_BASE_URL).replace(/\/+$/, '');
+  const serverToday = formatDate();
+
   let latestCourseDate = serverToday;
   if (courses.length > 0) {
     const lastCourse = courses[courses.length - 1];
@@ -70,7 +165,7 @@ export function generateSitemapXml(baseUrl?: string): string {
       loc: `${origin}/playground`,
       lastmod: serverToday,
       changefreq: 'weekly',
-      priority: '0.8',
+      priority: '0.9',
     },
     {
       loc: `${origin}/login`,
@@ -98,7 +193,18 @@ export function generateSitemapXml(baseUrl?: string): string {
     },
   ];
 
-  // Add all published course pages and their checkout routes
+  // Add published tracks if present
+  for (const t of tracks) {
+    const tDate = formatDate(t.created_at);
+    urls.push({
+      loc: `${origin}/courses?track=${t.id}`,
+      lastmod: tDate,
+      changefreq: 'weekly',
+      priority: '0.8',
+    });
+  }
+
+  // Add all published course pages (checkout routes are excluded because robots.txt disallows /checkout)
   for (const c of courses) {
     const cDate = formatDate(c.created_at);
     urls.push({
@@ -106,12 +212,6 @@ export function generateSitemapXml(baseUrl?: string): string {
       lastmod: cDate,
       changefreq: 'weekly',
       priority: '0.8',
-    });
-    urls.push({
-      loc: `${origin}/checkout/${c.id}`,
-      lastmod: cDate,
-      changefreq: 'weekly',
-      priority: '0.7',
     });
   }
 
@@ -147,7 +247,7 @@ export function generateSitemapXml(baseUrl?: string): string {
   const urlElements = urls
     .map(
       (u) => `  <url>
-    <loc>${u.loc}</loc>
+    <loc>${escapeXml(u.loc)}</loc>
     <lastmod>${u.lastmod}</lastmod>
     <changefreq>${u.changefreq}</changefreq>
     <priority>${u.priority}</priority>
@@ -155,8 +255,21 @@ export function generateSitemapXml(baseUrl?: string): string {
     )
     .join('\n');
 
-  // Exact XML without any leading space or blank lines, with requested xmlns="http://sitemaps.org"
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://sitemaps.org">\n${urlElements}\n</urlset>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<?xml-stylesheet type="text/xsl" href="/sitemap.xsl"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlElements}\n</urlset>\n`;
+}
+
+export function generateSitemapXml(baseUrl?: string): string {
+  const { courses, tracks } = readLocalSqliteData();
+  return buildSitemapXml(baseUrl, courses, tracks);
+}
+
+export async function generateSitemapXmlAsync(baseUrl?: string): Promise<string> {
+  const remote = await fetchSupabasePublicData();
+  if (remote) {
+    return buildSitemapXml(baseUrl, remote.courses, remote.tracks);
+  }
+  const local = readLocalSqliteData();
+  return buildSitemapXml(baseUrl, local.courses, local.tracks);
 }
 
 export function saveSitemapToDisk(xml: string): void {
@@ -190,6 +303,12 @@ export function saveSitemapToDisk(xml: string): void {
 
 export function generateAndSaveSitemap(baseUrl?: string): string {
   const xml = generateSitemapXml(baseUrl);
+  saveSitemapToDisk(xml);
+  return xml;
+}
+
+export async function generateAndSaveSitemapAsync(baseUrl?: string): Promise<string> {
+  const xml = await generateSitemapXmlAsync(baseUrl);
   saveSitemapToDisk(xml);
   return xml;
 }
