@@ -163,8 +163,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (platformSettings.platform_logo) {
       iconLink.href = platformSettings.platform_logo;
     } else {
-      const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" rx="7" fill="%232563eb"/><path d="M11 9.5L7 14L11 18.5M17 9.5L21 14L17 18.5M15.2 8.5L12.8 19.5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
-      iconLink.href = `data:image/svg+xml,${defaultSvg}`;
+      iconLink.type = 'image/svg+xml';
+      iconLink.href = '/favicon.svg';
     }
   }, [lang, platformSettings.platform_name_ar, platformSettings.platform_name_en, platformSettings.platform_logo]);
 
@@ -244,7 +244,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const refreshPlatformSettings = useCallback(async () => {
     try {
       const data = await apiFetch<PlatformSettings>('/api/public/settings');
-      setPlatformSettings({ ...DEFAULT_SETTINGS, ...data });
+      setPlatformSettings({
+        ...DEFAULT_SETTINGS,
+        ...data,
+        platform_name_ar: 'Code Pack AI',
+        platform_name_en: 'Code Pack AI',
+        platform_logo: '',
+      });
     } catch {
       // keep defaults
     }

@@ -30,7 +30,6 @@ interface StudentAuthPageProps {
 export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode }) => {
   const { lang, platformSettings, setAuthSession, navigate, notify } = useApp();
   const labels = t(lang);
-  const brandName = lang === 'ar' ? platformSettings.platform_name_ar : platformSettings.platform_name_en;
 
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
   const [loading, setLoading] = useState(false);
@@ -370,9 +369,8 @@ export const StudentAuthPage: React.FC<StudentAuthPageProps> = ({ initialMode })
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-12">
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8">
-        <div className="flex items-center gap-2.5 mb-5">
-          <BrandLogo size={30} />
-          <span className="text-base font-bold text-slate-900 dark:text-white">{brandName}</span>
+        <div className="flex items-center mb-5">
+          <BrandLogo variant="wordmark" size={30} />
         </div>
         <div className="flex items-center gap-1 p-1 mb-6 bg-slate-100 dark:bg-slate-800 rounded-xl">
           <button

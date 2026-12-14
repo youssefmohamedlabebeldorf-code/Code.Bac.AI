@@ -26,10 +26,10 @@ export const Footer: React.FC = () => {
   return (
     <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 mt-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-          <BrandLogo size={22} />
+        <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <BrandLogo variant="wordmark" size={26} />
           <span>
-            © {new Date().getFullYear()} {brandName} ·{' '}
+            © {new Date().getFullYear()} ·{' '}
             {lang === 'ar'
               ? `منصة ${brandName} لتعليم البرمجة. جميع الحقوق محفوظة.`
               : `${brandName} Programming Education Platform. All rights reserved.`}

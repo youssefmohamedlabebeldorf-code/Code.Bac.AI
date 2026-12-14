@@ -163,10 +163,10 @@ export const Navbar: React.FC = () => {
             <button
               type="button"
               onClick={() => handleNav(user ? (isStaff ? '/admin' : '/dashboard') : '/')}
-              className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center whitespace-nowrap shrink-0 cursor-pointer"
+              aria-label={brandName || labels.brand}
             >
-              <BrandLogo size={28} />
-              <span>{brandName || labels.brand}</span>
+              <BrandLogo variant="wordmark" size={30} />
             </button>
           </div>
 
@@ -347,10 +347,10 @@ export const Navbar: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleNav(user ? (isStaff ? '/admin' : '/dashboard') : '/')}
-                  className="inline-flex items-center gap-2.5 text-base font-bold text-slate-900 dark:text-white cursor-pointer"
+                  className="inline-flex items-center cursor-pointer"
+                  aria-label={brandName || labels.brand}
                 >
-                  <BrandLogo size={28} />
-                  <span>{brandName || labels.brand}</span>
+                  <BrandLogo variant="wordmark" size={28} />
                 </button>
                 <button
                   type="button"

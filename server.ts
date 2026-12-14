@@ -315,16 +315,6 @@ function isValidImageInput(val: string): boolean {
   return false;
 }
 
-function isValidLogoInput(val: string): boolean {
-  const trimmed = val.trim();
-  if (!trimmed) return true;
-  if (trimmed.startsWith('data:image/')) {
-    return /^data:image\/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(trimmed) && trimmed.length <= 2_800_000;
-  }
-  if (trimmed.startsWith('/src/assets/')) return true;
-  return isValidHttpOrEmpty(trimmed);
-}
-
 function isValidAttachmentInput(val: string): boolean {
   const trimmed = val.trim();
   if (!trimmed) return true;
@@ -382,9 +372,9 @@ function getPublicSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
   const map = new Map(rows.map((r) => [r.key, r.value]));
   return {
-    platform_name_ar: map.get('platform_name_ar') || 'Code Pack AI',
-    platform_name_en: map.get('platform_name_en') || 'Code Pack AI',
-    platform_logo: map.get('platform_logo') || '',
+    platform_name_ar: 'Code Pack AI',
+    platform_name_en: 'Code Pack AI',
+    platform_logo: '',
     vodafone_cash_number: map.get('vodafone_cash_number') || '01012345678',
     instapay_address: map.get('instapay_address') || 'codepack@instapay',
     instapay_name: map.get('instapay_name') || 'Code Pack AI Academy',
@@ -4252,12 +4242,9 @@ app.delete('/api/admin/passcodes/:id', requireStaff('manage_supervisors'), (req:
   res.json({ ok: true });
 });
 
-// Platform Settings (Branding, Payment & Support)
+// Platform Settings (Payment & Support — platform name & logo are locked)
 app.put('/api/admin/settings', requireStaff('manage_settings'), (req: AuthenticatedRequest, res: Response) => {
   const {
-    platform_name_ar,
-    platform_name_en,
-    platform_logo,
     vodafone_cash_number,
     instapay_address,
     instapay_name,
@@ -4267,23 +4254,9 @@ app.put('/api/admin/settings', requireStaff('manage_settings'), (req: Authentica
     default_support_assignee_id,
   } = req.body || {};
 
-  if (typeof platform_logo === 'string' && !isValidLogoInput(platform_logo)) {
-    res.status(400).json({ error: 'Logo must be a PNG, JPG, WebP, or GIF image under 2MB, or a valid HTTP(S) URL' });
-    return;
-  }
-
   const upsert = db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   );
-  if (typeof platform_name_ar === 'string' && platform_name_ar.trim()) {
-    upsert.run('platform_name_ar', platform_name_ar.trim().slice(0, 80));
-  }
-  if (typeof platform_name_en === 'string' && platform_name_en.trim()) {
-    upsert.run('platform_name_en', platform_name_en.trim().slice(0, 80));
-  }
-  if (typeof platform_logo === 'string') {
-    upsert.run('platform_logo', platform_logo.trim());
-  }
   if (typeof vodafone_cash_number === 'string') upsert.run('vodafone_cash_number', vodafone_cash_number.trim());
   if (typeof instapay_address === 'string') upsert.run('instapay_address', instapay_address.trim());
   if (typeof instapay_name === 'string') upsert.run('instapay_name', instapay_name.trim());
@@ -4309,8 +4282,8 @@ app.put('/api/admin/settings', requireStaff('manage_settings'), (req: Authentica
     'update_settings',
     'settings',
     null,
-    'تعديل هوية المنصة (الاسم/الشعار) وإعدادات الدفع والدعم',
-    'Updated platform branding, payment, and support settings'
+    'تحديث إعدادات الدفع والدعم الفني والتسجيل',
+    'Updated payment, support, and registration settings'
   );
   res.json({ ok: true, settings: getPublicSettings() });
 });

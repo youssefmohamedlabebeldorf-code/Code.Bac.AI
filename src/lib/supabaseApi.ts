@@ -282,9 +282,9 @@ async function getSettingsMap(): Promise<PlatformSettings> {
       map[r.key] = r.value;
     }
     return {
-      platform_name_ar: map.platform_name_ar || DEFAULT_SETTINGS.platform_name_ar,
-      platform_name_en: map.platform_name_en || DEFAULT_SETTINGS.platform_name_en,
-      platform_logo: map.platform_logo || '',
+      platform_name_ar: DEFAULT_SETTINGS.platform_name_ar,
+      platform_name_en: DEFAULT_SETTINGS.platform_name_en,
+      platform_logo: '',
       vodafone_cash_number: map.vodafone_cash_number || DEFAULT_SETTINGS.vodafone_cash_number,
       instapay_address: map.instapay_address || DEFAULT_SETTINGS.instapay_address,
       instapay_name: map.instapay_name || DEFAULT_SETTINGS.instapay_name,
@@ -1511,11 +1511,14 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
 
   if (pathname === '/api/admin/settings' && method === 'PUT') {
     requireStaffAccess(user, 'manage_settings');
-    const rows = Object.entries(body || {}).map(([key, val]) => ({
-      key,
-      value: typeof val === 'boolean' ? String(val) : String(val ?? ''),
-      updated_at: new Date().toISOString(),
-    }));
+    const LOCKED_KEYS = new Set(['platform_name_ar', 'platform_name_en', 'platform_logo']);
+    const rows = Object.entries(body || {})
+      .filter(([key]) => !LOCKED_KEYS.has(key))
+      .map(([key, val]) => ({
+        key,
+        value: typeof val === 'boolean' ? String(val) : String(val ?? ''),
+        updated_at: new Date().toISOString(),
+      }));
     if (rows.length > 0) {
       await sbUpsert('settings', rows, 'key');
     }

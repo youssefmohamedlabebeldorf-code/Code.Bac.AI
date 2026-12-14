@@ -141,11 +141,11 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
         ctx.fill();
       }
 
-      // Draw dynamic Platform Logo at top center
-      const logoImg = await loadImageAsync(platformSettings.platform_logo);
-      const logoSize = 82;
+      // Draw official CPA Monogram Logo at top center
+      const logoImg = await loadImageAsync(platformSettings.platform_logo || '/favicon.svg');
+      const logoSize = 86;
       const logoX = width / 2 - logoSize / 2;
-      const logoY = 108;
+      const logoY = 104;
 
       if (logoImg) {
         ctx.save();
@@ -154,22 +154,12 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
         ctx.clip();
         ctx.drawImage(logoImg, logoX, logoY, logoSize, logoSize);
         ctx.restore();
-      } else {
-        ctx.fillStyle = '#2563eb';
-        ctx.beginPath();
-        ctx.roundRect(logoX, logoY, logoSize, logoSize, 18);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 34px "JetBrains Mono", monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('</>', width / 2, logoY + logoSize / 2 + 2);
       }
 
       // Platform Name
       ctx.textAlign = 'center';
       ctx.textBaseline = 'alphabetic';
-      ctx.fillStyle = '#1e3a8a';
+      ctx.fillStyle = '#1e293b';
       ctx.font = certLang === 'ar' ? 'bold 34px "Cairo", sans-serif' : 'bold 32px "Outfit", sans-serif';
       ctx.fillText(brandName, width / 2, 234);
 
@@ -343,10 +333,18 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
           className="relative bg-[#fcfbf7] text-slate-900 p-4 sm:p-8 rounded-xl border-[6px] border-slate-900 shadow-inner"
         >
           <div className="border-2 border-amber-700/70 rounded-lg p-6 sm:p-10 text-center space-y-6">
-            {/* Dynamic Platform Brand & Logo */}
+            {/* Official Platform Brand & CPA Monogram */}
             <div className="flex flex-col items-center gap-2.5">
-              <BrandLogo size={54} />
-              <div className="text-lg sm:text-xl font-extrabold text-blue-900 tracking-tight">{brandName}</div>
+              <BrandLogo size={54} tone="light" />
+              <div className="text-lg sm:text-xl font-extrabold text-[#1E293B] tracking-tight">
+                {certLang === 'en' || brandName === 'Code Pack AI' ? (
+                  <>
+                    Code Pack <span className="text-[#F97316]">AI</span>
+                  </>
+                ) : (
+                  brandName
+                )}
+              </div>
             </div>
 
             <div className="space-y-2">

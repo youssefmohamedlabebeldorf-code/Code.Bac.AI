@@ -7,8 +7,7 @@ import { syncResetPasswordToPublicUsers } from '../lib/supabaseApi.ts';
 import { BrandLogo } from '../components/BrandLogo.tsx';
 
 export const ResetPasswordPage: React.FC = () => {
-  const { lang, platformSettings, navigate, notify } = useApp();
-  const brandName = lang === 'ar' ? platformSettings.platform_name_ar : platformSettings.platform_name_en;
+  const { lang, navigate, notify } = useApp();
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -160,9 +159,8 @@ export const ResetPasswordPage: React.FC = () => {
     <div className="max-w-lg mx-auto px-4 sm:px-6 py-12">
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-sm">
         <div className="flex items-center justify-between gap-3 mb-6">
-          <div className="flex items-center gap-2.5">
-            <BrandLogo size={30} />
-            <span className="text-base font-bold text-slate-900 dark:text-white">{brandName}</span>
+          <div className="flex items-center">
+            <BrandLogo variant="wordmark" size={30} />
           </div>
           <button
             type="button"

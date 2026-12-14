@@ -3,10 +3,6 @@ import {
   KeyRound,
   Save,
   Upload,
-  Trash2,
-  Palette,
-  CheckCircle2,
-  Globe,
   UserCog,
   Database,
   Download,
@@ -17,7 +13,6 @@ import {
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/api.ts';
 import type { UserProfile } from '../../types.ts';
-import { BrandLogo } from '../BrandLogo.tsx';
 
 interface BackupStats {
   students: number;
@@ -40,46 +35,6 @@ interface SnapshotSummary {
   stats: BackupStats;
 }
 
-function optimizeLogoImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Failed to read image file'));
-    reader.onload = () => {
-      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!rawUrl) {
-        reject(new Error('Invalid image file'));
-        return;
-      }
-      if ((file.type === 'image/gif' || file.size <= 350_000) && rawUrl.startsWith('data:image/')) {
-        resolve(rawUrl);
-        return;
-      }
-      const img = new Image();
-      img.onerror = () => resolve(rawUrl);
-      img.onload = () => {
-        const maxDim = 512;
-        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-        const targetW = Math.max(1, Math.round((img.width || maxDim) * scale));
-        const targetH = Math.max(1, Math.round((img.height || maxDim) * scale));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(rawUrl);
-          return;
-        }
-        ctx.clearRect(0, 0, targetW, targetH);
-        ctx.drawImage(img, 0, 0, targetW, targetH);
-        const compressed = canvas.toDataURL('image/png');
-        resolve(compressed.length <= 2_400_000 ? compressed : canvas.toDataURL('image/webp', 0.9));
-      };
-      img.src = rawUrl;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export const SettingsManager: React.FC = () => {
   const { lang, user, setAuthSession, notify, platformSettings, refreshPlatformSettings } = useApp();
 
@@ -97,11 +52,7 @@ export const SettingsManager: React.FC = () => {
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
 
-  // Platform Identity & Payment/Support Settings
-  const [platformNameAr, setPlatformNameAr] = useState(platformSettings.platform_name_ar);
-  const [platformNameEn, setPlatformNameEn] = useState(platformSettings.platform_name_en);
-  const [platformLogo, setPlatformLogo] = useState(platformSettings.platform_logo);
-
+  // Payment & Support Settings
   const [vodafoneNumber, setVodafoneNumber] = useState(platformSettings.vodafone_cash_number);
   const [instapayAddress, setInstapayAddress] = useState(platformSettings.instapay_address);
   const [instapayName, setInstapayName] = useState(platformSettings.instapay_name);
@@ -148,9 +99,6 @@ export const SettingsManager: React.FC = () => {
   }, [user?.id, user?.full_name, user?.username, user?.email, user?.phone]);
 
   useEffect(() => {
-    setPlatformNameAr(platformSettings.platform_name_ar);
-    setPlatformNameEn(platformSettings.platform_name_en);
-    setPlatformLogo(platformSettings.platform_logo);
     setVodafoneNumber(platformSettings.vodafone_cash_number);
     setInstapayAddress(platformSettings.instapay_address);
     setInstapayName(platformSettings.instapay_name);
@@ -158,26 +106,6 @@ export const SettingsManager: React.FC = () => {
     setTelegramSupport(platformSettings.telegram_support);
     setRequireStudentApproval(Boolean(platformSettings.require_student_approval));
   }, [platformSettings]);
-
-  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'].includes(file.type)) {
-      notify(lang === 'ar' ? 'يرجى اختيار صورة PNG أو JPG أو WebP أو GIF' : 'Please select PNG, JPG, WebP, or GIF image', 'error');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      notify(lang === 'ar' ? 'الحد الأقصى لحجم الملف 10 ميجابايت' : 'Max source file size is 10MB', 'error');
-      return;
-    }
-    try {
-      const optimized = await optimizeLogoImage(file);
-      setPlatformLogo(optimized);
-      notify(lang === 'ar' ? 'تم تجهيز الشعار — اضغط حفظ لتطبيقه على المنصة' : 'Logo ready — click Save to apply everywhere', 'info');
-    } catch (err: any) {
-      notify(err.message || 'Could not process image', 'error');
-    }
-  };
 
   const identityChanged =
     myUsername.trim().toLowerCase() !== (user?.username || '').toLowerCase() ||
@@ -253,9 +181,6 @@ export const SettingsManager: React.FC = () => {
       await apiFetch('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify({
-          platform_name_ar: platformNameAr.trim() || 'Code Pack AI',
-          platform_name_en: platformNameEn.trim() || 'Code Pack AI',
-          platform_logo: platformLogo,
           vodafone_cash_number: vodafoneNumber,
           instapay_address: instapayAddress,
           instapay_name: instapayName,
@@ -267,8 +192,8 @@ export const SettingsManager: React.FC = () => {
       await refreshPlatformSettings();
       notify(
         lang === 'ar'
-          ? 'تم حفظ اسم المنصة والشعار والإعدادات وتحديثها في كل الصفحات والشهادات وتبويب المتصفح'
-          : 'Platform name, logo & settings updated everywhere including certificates and favicon',
+          ? 'تم حفظ إعدادات الدفع والدعم الفني والتسجيل بنجاح'
+          : 'Payment, support & registration settings updated successfully',
         'success'
       );
     } catch (err: any) {
@@ -279,7 +204,6 @@ export const SettingsManager: React.FC = () => {
   };
 
   const canManageSettings = user?.role === 'super_admin' || user?.permissions.manage_settings;
-  const previewName = lang === 'ar' ? platformNameAr.trim() || 'Code Pack AI' : platformNameEn.trim() || 'Code Pack AI';
 
   const triggerJsonDownload = (data: unknown, fileName: string) => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -395,151 +319,14 @@ export const SettingsManager: React.FC = () => {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      {/* Platform Identity (Name & Logo) + Payment + Support Settings */}
+      {/* Payment & Support Settings */}
       {canManageSettings && (
         <form
           onSubmit={handleSaveSettings}
           className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-6 h-fit"
         >
-          {/* Branding Section */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Palette className="w-5 h-5 text-blue-600" />
-                  <span>{lang === 'ar' ? 'تغيير اسم المنصة والشعار' : 'Platform Name & Logo Customization'}</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-1">
-                  {lang === 'ar'
-                    ? 'يتم تطبيق الاسم والشعار فوراً في الشريط العلوي، أيقونة المتصفح، التذييل، صفحات الدخول، وجميع الشهادات.'
-                    : 'Updates propagate across the navbar, browser tab icon, footer, auth pages, and all issued certificates.'}
-                </p>
-              </div>
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shrink-0"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{saving ? '...' : (lang === 'ar' ? 'حفظ وتطبيق الاسم والشعار' : 'Save Branding')}</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  {lang === 'ar' ? 'اسم المنصة (بالعربية)' : 'Platform Name (Arabic)'}
-                </label>
-                <input
-                  required
-                  value={platformNameAr}
-                  onChange={(e) => setPlatformNameAr(e.target.value)}
-                  placeholder="Code Pack AI"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-1">
-                  {lang === 'ar' ? 'اسم المنصة (بالإنجليزية)' : 'Platform Name (English)'}
-                </label>
-                <input
-                  required
-                  dir="ltr"
-                  value={platformNameEn}
-                  onChange={(e) => setPlatformNameEn(e.target.value)}
-                  placeholder="Code Pack AI"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold"
-                />
-              </div>
-            </div>
-
-            <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <BrandLogo size={48} logoOverride={platformLogo} />
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      {lang === 'ar' ? 'شعار المنصة الحالي' : 'Platform Logo'}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {platformNameAr || 'Code Pack AI'} · {platformNameEn || 'Code Pack AI'}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    <span>{lang === 'ar' ? 'رفع صورة الشعار' : 'Upload Logo Image'}</span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      onChange={handleLogoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  {platformLogo && (
-                    <button
-                      type="button"
-                      onClick={() => setPlatformLogo('')}
-                      className="inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border border-rose-200 dark:border-rose-900 text-rose-600 text-xs font-semibold cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>{lang === 'ar' ? 'استعادة الافتراضي' : 'Reset'}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  {lang === 'ar' ? 'أو أدخل رابط الشعار مباشرة (اختياري)' : 'Or paste Logo Image URL (optional)'}
-                </label>
-                <input
-                  type="text"
-                  dir="ltr"
-                  value={platformLogo.startsWith('data:image/') ? '' : platformLogo}
-                  onChange={(e) => setPlatformLogo(e.target.value)}
-                  placeholder={
-                    platformLogo.startsWith('data:image/')
-                      ? lang === 'ar'
-                        ? 'تم اختيار صورة شعار مخصصة (اضغط حفظ لتطبيقها)'
-                        : 'Custom uploaded logo active (click Save to apply)'
-                      : 'https://example.com/logo.png'
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                />
-              </div>
-
-              {/* Live Multi-Context Preview */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1.5">
-                  <div className="text-[11px] font-medium text-slate-400">
-                    {lang === 'ar' ? 'معاينة الشريط العلوي' : 'Navbar Preview'}
-                  </div>
-                  <div className="flex items-center gap-2 font-bold text-sm text-slate-900 dark:text-white">
-                    <BrandLogo size={24} logoOverride={platformLogo} />
-                    <span className="truncate">{previewName}</span>
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-1.5">
-                  <div className="text-[11px] font-medium text-slate-400">
-                    {lang === 'ar' ? 'معاينة تبويب المتصفح' : 'Browser Tab Preview'}
-                  </div>
-                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-md">
-                    {platformLogo ? (
-                      <BrandLogo size={16} logoOverride={platformLogo} />
-                    ) : (
-                      <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                    )}
-                    <span className="truncate">{previewName}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* Payment & Support Section */}
-          <div className="space-y-4 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               {lang === 'ar' ? 'إعدادات الدفع والدعم الفني (واتساب وتلجرام)' : 'Payment & Technical Support Settings'}
             </h3>
