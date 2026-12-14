@@ -13,16 +13,17 @@ export const PlaygroundPage: React.FC = () => {
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">{labels.codePlayground}</h1>
         <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
           {lang === 'ar'
-            ? 'بيئة برمجية فورية تعمل دائماً من اليسار لليمين (LTR) لتجربة أكواد JavaScript و Python و HTML و CSS و C++.'
-            : 'Interactive strictly-LTR sandbox supporting JavaScript, Python, HTML, CSS live preview, and C++ execution.'}
+            ? 'أنشئ مشاريع متعددة الملفات، اربط ملفات HTML و CSS و JavaScript و Python و C++ معاً، نزّل الملفات التي تحددها، واحفظ مشاريعك في حسابك.'
+            : 'Create multi-file projects, link HTML, CSS, JavaScript, Python, and C++ files together, download selected files, and save directly to your account.'}
         </p>
       </div>
 
       <CodePlayground
         allowLanguageSwitch
-        language="javascript"
-        initialCode={DEFAULT_SNIPPETS.javascript}
-        heightClass="h-[460px]"
+        workspaceScope="playground"
+        language="html"
+        initialCode={DEFAULT_SNIPPETS.html}
+        heightClass="h-[520px]"
       />
     </div>
   );

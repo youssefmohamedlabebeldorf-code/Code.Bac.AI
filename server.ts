@@ -17,6 +17,7 @@ import {
   resolveCoursePricing,
   purgeExpiredDeletedAccounts,
   flushDatabaseWal,
+  wasRecoveredFromCorruption,
 } from './server/db.ts';
 import { seedDatabase } from './server/seed.ts';
 import {
@@ -31,10 +32,25 @@ import { generateAndSaveSitemap } from './server/sitemap.ts';
 import type { SupervisorPermissions, UserProfile } from './src/types.ts';
 
 dotenv.config();
+if (wasRecoveredFromCorruption) {
+  try {
+    const snapshots = listSnapshots();
+    for (const snap of snapshots) {
+      const payload = readSnapshotPayload(snap.filename);
+      if (payload && Array.isArray(payload.tables?.users) && payload.tables.users.length > 0) {
+        restoreFullBackup(payload);
+        console.log(`[DB] Automatically restored latest snapshot: ${snap.filename}`);
+        break;
+      }
+    }
+  } catch (err) {
+    console.warn('[DB] Snapshot auto-restore fallback failed, proceeding with seed:', (err as Error)?.message || err);
+  }
+}
 seedDatabase();
 purgeExpiredDeletedAccounts();
 try {
-  flushDatabaseWal('PASSIVE');
+  flushDatabaseWal('TRUNCATE');
   createAutoSnapshot('startup');
   generateAndSaveSitemap();
 } catch {
@@ -464,6 +480,74 @@ function logStaffActivity(
   } catch {
     // non-fatal audit log failure
   }
+}
+
+interface DiscountEvalResult {
+  ok: true;
+  row: any;
+  code: string;
+  discount_type: 'percent' | 'fixed';
+  discount_value: number;
+  original_amount: number;
+  discount_amount: number;
+  final_amount: number;
+}
+
+function evaluateDiscountCode(
+  rawCode: unknown,
+  course: any
+): DiscountEvalResult | { ok: false; error: string } {
+  const cleanCode = String(rawCode || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+    return { ok: false, error: 'صيغة كود الخصم غير صالحة / Invalid discount code format' };
+  }
+
+  const row = db
+    .prepare('SELECT * FROM discount_codes WHERE UPPER(code) = ?')
+    .get(cleanCode) as any;
+
+  if (!row || !row.is_active) {
+    return { ok: false, error: 'كود الخصم غير صحيح أو غير مفعّل / Discount code is invalid or inactive' };
+  }
+
+  if (row.expires_at) {
+    const expMs = new Date(row.expires_at).getTime();
+    if (!Number.isNaN(expMs) && expMs <= Date.now()) {
+      return { ok: false, error: 'انتهت صلاحية كود الخصم / Discount code has expired' };
+    }
+  }
+
+  if (row.max_uses !== null && row.max_uses !== undefined && Number(row.used_count) >= Number(row.max_uses)) {
+    return { ok: false, error: 'تم الوصول للحد الأقصى لاستخدام هذا الكود / Discount code usage limit reached' };
+  }
+
+  if (row.course_id !== null && row.course_id !== undefined && Number(row.course_id) !== Number(course.id)) {
+    return { ok: false, error: 'هذا الكود مخصص لدورة أخرى / This discount code does not apply to this course' };
+  }
+
+  const basePrice = Math.max(0, Number(course.effective_price || 0));
+  if (basePrice <= 0) {
+    return { ok: false, error: 'هذه الدورة مجانية بالفعل / This course is already free' };
+  }
+
+  const dType = row.discount_type === 'fixed' ? 'fixed' : 'percent';
+  const dVal = Math.max(0, Number(row.discount_value) || 0);
+  const discountAmount =
+    dType === 'percent'
+      ? Math.round(basePrice * (Math.min(100, dVal) / 100) * 100) / 100
+      : Math.min(basePrice, Math.round(dVal * 100) / 100);
+  const finalAmount = Math.max(0, Math.round((basePrice - discountAmount) * 100) / 100);
+
+  return {
+    ok: true,
+    row,
+    code: String(row.code),
+    discount_type: dType,
+    discount_value: dVal,
+    original_amount: basePrice,
+    discount_amount: discountAmount,
+    final_amount: finalAmount,
+  };
 }
 
 async function sendSupervisorOtpEmail(toEmail: string, fullName: string, code: string): Promise<'email' | 'console'> {
@@ -2109,14 +2193,38 @@ app.get('/api/student/payments', requireAuth, (req: AuthenticatedRequest, res: R
   res.json({ payments: rows });
 });
 
-app.post('/api/payments', requireAuth, (req: AuthenticatedRequest, res: Response) => {
-  const { course_id, method, sender_account, screenshot_data } = req.body || {};
+app.post('/api/discount-codes/validate', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const { code, course_id } = req.body || {};
   const courseId = Number(course_id);
-
-  if (!['vodafone_cash', 'instapay'].includes(method)) {
-    res.status(400).json({ error: 'Payment method must be vodafone_cash or instapay' });
+  const rawCourse = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId) as any;
+  if (!rawCourse) {
+    res.status(404).json({ error: 'Course not found' });
     return;
   }
+  const course = resolveCoursePricing(rawCourse);
+  if (!isCourseAllowedForStudentYear(course, req.user)) {
+    res.status(403).json({ error: 'This course belongs to another academic year' });
+    return;
+  }
+  const check = evaluateDiscountCode(code, course);
+  if (check.ok === false) {
+    res.status(400).json({ error: check.error });
+    return;
+  }
+  res.json({
+    valid: true,
+    code: check.code,
+    discount_type: check.discount_type,
+    discount_value: check.discount_value,
+    original_amount: check.original_amount,
+    discount_amount: check.discount_amount,
+    final_amount: check.final_amount,
+  });
+});
+
+app.post('/api/payments', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const { course_id, method, sender_account, screenshot_data, discount_code } = req.body || {};
+  const courseId = Number(course_id);
 
   const rawCourse = db.prepare('SELECT * FROM courses WHERE id = ?').get(courseId) as any;
   if (!rawCourse) {
@@ -2127,20 +2235,6 @@ app.post('/api/payments', requireAuth, (req: AuthenticatedRequest, res: Response
 
   if (!isCourseAllowedForStudentYear(course, req.user)) {
     res.status(403).json({ error: 'This course belongs to another academic year' });
-    return;
-  }
-
-  const cleanSender = typeof sender_account === 'string' ? sender_account.trim().slice(0, 120) : '';
-  const cleanScreenshot = typeof screenshot_data === 'string' ? screenshot_data.trim() : '';
-
-  // Proof screenshot is required (can be sent alone or along with sender phone/account)
-  if (!cleanScreenshot) {
-    res.status(400).json({ error: 'Please upload a payment proof screenshot (with or without sender account)' });
-    return;
-  }
-
-  if (!isValidImageInput(cleanScreenshot)) {
-    res.status(400).json({ error: 'Screenshot must be a valid PNG, JPG, or WebP image under 3MB' });
     return;
   }
 
@@ -2160,14 +2254,289 @@ app.post('/api/payments', requireAuth, (req: AuthenticatedRequest, res: Response
     return;
   }
 
+  let originalAmount = Math.max(0, Number(course.effective_price || 0));
+  let discountAmount = 0;
+  let finalAmount = originalAmount;
+  let appliedCode = '';
+  let discountRowId: number | null = null;
+
+  if (typeof discount_code === 'string' && discount_code.trim()) {
+    const check = evaluateDiscountCode(discount_code, course);
+    if (check.ok === false) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    originalAmount = check.original_amount;
+    discountAmount = check.discount_amount;
+    finalAmount = check.final_amount;
+    appliedCode = check.code;
+    discountRowId = Number(check.row.id);
+  }
+
+  // 100% discount code unlocks the course immediately without manual transfer screenshot
+  if (finalAmount === 0 && appliedCode && discountRowId) {
+    const inc = db
+      .prepare(
+        `UPDATE discount_codes
+         SET used_count = used_count + 1
+         WHERE id = ? AND is_active = 1 AND (max_uses IS NULL OR used_count < max_uses)`
+      )
+      .run(discountRowId);
+    if (!inc.changes) {
+      res.status(409).json({ error: 'Discount code usage limit reached' });
+      return;
+    }
+
+    db.prepare(
+      `INSERT INTO enrollments (user_id, course_id, granted_by, status)
+       VALUES (?, ?, 'discount_code', 'active')
+       ON CONFLICT(user_id, course_id) DO UPDATE SET status = 'active', granted_by = 'discount_code'`
+    ).run(req.user!.id, courseId);
+
+    res.status(201).json({ status: 'approved', unlocked: true, amount: 0, discount_code: appliedCode });
+    return;
+  }
+
+  if (!['vodafone_cash', 'instapay'].includes(method)) {
+    res.status(400).json({ error: 'Payment method must be vodafone_cash or instapay' });
+    return;
+  }
+
+  const cleanSender = typeof sender_account === 'string' ? sender_account.trim().slice(0, 120) : '';
+  const cleanScreenshot = typeof screenshot_data === 'string' ? screenshot_data.trim() : '';
+
+  // Proof screenshot is required (can be sent alone or along with sender phone/account)
+  if (!cleanScreenshot) {
+    res.status(400).json({ error: 'Please upload a payment proof screenshot (with or without sender account)' });
+    return;
+  }
+
+  if (!isValidImageInput(cleanScreenshot)) {
+    res.status(400).json({ error: 'Screenshot must be a valid PNG, JPG, or WebP image under 3MB' });
+    return;
+  }
+
+  if (discountRowId) {
+    const inc = db
+      .prepare(
+        `UPDATE discount_codes
+         SET used_count = used_count + 1
+         WHERE id = ? AND is_active = 1 AND (max_uses IS NULL OR used_count < max_uses)`
+      )
+      .run(discountRowId);
+    if (!inc.changes) {
+      res.status(409).json({ error: 'Discount code usage limit reached' });
+      return;
+    }
+  }
+
   const result = db
     .prepare(
-      `INSERT INTO payments (user_id, course_id, amount, method, sender_account, screenshot_data, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending')`
+      `INSERT INTO payments (user_id, course_id, amount, original_amount, discount_amount, discount_code, method, sender_account, screenshot_data, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`
     )
-    .run(req.user!.id, courseId, course.effective_price || 0, method, cleanSender, cleanScreenshot);
+    .run(
+      req.user!.id,
+      courseId,
+      finalAmount,
+      originalAmount,
+      discountAmount,
+      appliedCode,
+      method,
+      cleanSender,
+      cleanScreenshot
+    );
 
-  res.status(201).json({ id: Number(result.lastInsertRowid), status: 'pending' });
+  res.status(201).json({
+    id: Number(result.lastInsertRowid),
+    status: 'pending',
+    amount: finalAmount,
+    discount_code: appliedCode,
+  });
+});
+
+function sanitizeWorkspaceFilename(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!cleaned || cleaned.length > 100) return null;
+  if (cleaned.includes('..') || cleaned.includes('//')) return null;
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(cleaned)) return null;
+  return cleaned;
+}
+
+function inferCodeFileLanguage(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (lower.endsWith('.css')) return 'css';
+  if (lower.endsWith('.py')) return 'python';
+  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.cxx') || lower.endsWith('.h') || lower.endsWith('.hpp')) return 'cpp';
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.txt') || lower.endsWith('.md')) return 'text';
+  return 'javascript';
+}
+
+app.get('/api/student/code-workspaces', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const scope = typeof req.query.scope === 'string' ? req.query.scope.trim() : '';
+  const lessonId = req.query.lesson_id ? Number(req.query.lesson_id) : null;
+  let rows: any[];
+  if (scope === 'lesson' && lessonId && !Number.isNaN(lessonId)) {
+    rows = db
+      .prepare(
+        `SELECT project_key, title, scope, lesson_id, entry_file, files_json, updated_at
+         FROM student_code_workspaces
+         WHERE user_id = ? AND scope = 'lesson' AND lesson_id = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(req.user!.id, lessonId);
+  } else if (scope === 'playground' || scope === 'lesson') {
+    rows = db
+      .prepare(
+        `SELECT project_key, title, scope, lesson_id, entry_file, files_json, updated_at
+         FROM student_code_workspaces
+         WHERE user_id = ? AND scope = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(req.user!.id, scope);
+  } else {
+    rows = db
+      .prepare(
+        `SELECT project_key, title, scope, lesson_id, entry_file, files_json, updated_at
+         FROM student_code_workspaces
+         WHERE user_id = ?
+         ORDER BY updated_at DESC`
+      )
+      .all(req.user!.id);
+  }
+
+  const workspaces = rows.map((r) => {
+    let files = [];
+    try {
+      files = JSON.parse(r.files_json || '[]');
+    } catch {
+      files = [];
+    }
+    return {
+      project_key: r.project_key,
+      title: r.title,
+      scope: r.scope,
+      lesson_id: r.lesson_id !== null && r.lesson_id !== undefined ? Number(r.lesson_id) : null,
+      entry_file: r.entry_file,
+      files: Array.isArray(files) ? files : [],
+      updated_at: r.updated_at,
+    };
+  });
+  res.json({ workspaces });
+});
+
+app.put('/api/student/code-workspaces/:projectKey', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const projectKey = String(req.params.projectKey || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(projectKey)) {
+    res.status(400).json({ error: 'Invalid project identifier' });
+    return;
+  }
+
+  const { title, scope, lesson_id, entry_file, files } = req.body || {};
+  const cleanScope = scope === 'lesson' ? 'lesson' : 'playground';
+  const cleanLessonId = cleanScope === 'lesson' && lesson_id ? Number(lesson_id) : null;
+  if (cleanScope === 'lesson' && (!cleanLessonId || Number.isNaN(cleanLessonId))) {
+    res.status(400).json({ error: 'Valid lesson_id is required for lesson workspace' });
+    return;
+  }
+  if (cleanLessonId) {
+    const lessonExists = db.prepare('SELECT id FROM lessons WHERE id = ?').get(cleanLessonId);
+    if (!lessonExists) {
+      res.status(404).json({ error: 'Lesson not found' });
+      return;
+    }
+  }
+
+  if (!Array.isArray(files) || files.length === 0 || files.length > 40) {
+    res.status(400).json({ error: 'Workspace must contain between 1 and 40 files' });
+    return;
+  }
+
+  const seenNames = new Set<string>();
+  const sanitizedFiles: { name: string; language: string; content: string }[] = [];
+  let totalBytes = 0;
+
+  for (const f of files) {
+    const cleanName = sanitizeWorkspaceFilename(f?.name);
+    if (!cleanName) {
+      res.status(400).json({ error: 'Invalid filename in workspace' });
+      return;
+    }
+    const lowerKey = cleanName.toLowerCase();
+    if (seenNames.has(lowerKey)) {
+      res.status(400).json({ error: `Duplicate filename: ${cleanName}` });
+      return;
+    }
+    seenNames.add(lowerKey);
+
+    const content = typeof f?.content === 'string' ? f.content : '';
+    totalBytes += content.length;
+    if (totalBytes > 1024 * 1024) {
+      res.status(400).json({ error: 'Workspace size exceeds 1MB limit' });
+      return;
+    }
+    const allowedLangs = new Set(['javascript', 'html', 'css', 'python', 'cpp', 'json', 'text']);
+    const lang = typeof f?.language === 'string' && allowedLangs.has(f.language)
+      ? f.language
+      : inferCodeFileLanguage(cleanName);
+
+    sanitizedFiles.push({ name: cleanName, language: lang, content });
+  }
+
+  const cleanEntry = sanitizeWorkspaceFilename(entry_file);
+  const resolvedEntry =
+    cleanEntry && sanitizedFiles.some((f) => f.name === cleanEntry) ? cleanEntry : sanitizedFiles[0].name;
+  const cleanTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : 'My Project';
+  const nowIso = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO student_code_workspaces (user_id, project_key, title, scope, lesson_id, entry_file, files_json, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, project_key) DO UPDATE SET
+       title = excluded.title,
+       scope = excluded.scope,
+       lesson_id = excluded.lesson_id,
+       entry_file = excluded.entry_file,
+       files_json = excluded.files_json,
+       updated_at = excluded.updated_at`
+  ).run(
+    req.user!.id,
+    projectKey,
+    cleanTitle,
+    cleanScope,
+    cleanLessonId,
+    resolvedEntry,
+    JSON.stringify(sanitizedFiles),
+    nowIso
+  );
+
+  res.json({
+    workspace: {
+      project_key: projectKey,
+      title: cleanTitle,
+      scope: cleanScope,
+      lesson_id: cleanLessonId,
+      entry_file: resolvedEntry,
+      files: sanitizedFiles,
+      updated_at: nowIso,
+    },
+  });
+});
+
+app.delete('/api/student/code-workspaces/:projectKey', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  const projectKey = String(req.params.projectKey || '').trim();
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(projectKey)) {
+    res.status(400).json({ error: 'Invalid project identifier' });
+    return;
+  }
+  db.prepare('DELETE FROM student_code_workspaces WHERE user_id = ? AND project_key = ?').run(
+    req.user!.id,
+    projectKey
+  );
+  res.json({ ok: true });
 });
 
 app.put('/api/student/profile', requireAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -3859,6 +4228,10 @@ app.post('/api/admin/payments/:id/review', requireStaff('manage_payments'), (req
        VALUES (?, ?, 'payment', 'active')
        ON CONFLICT(user_id, course_id) DO UPDATE SET status = 'active', granted_by = 'payment'`
     ).run(payment.user_id, payment.course_id);
+  } else if (status === 'rejected' && payment.status === 'pending' && payment.discount_code) {
+    db.prepare('UPDATE discount_codes SET used_count = MAX(0, used_count - 1) WHERE UPPER(code) = ?').run(
+      String(payment.discount_code).toUpperCase()
+    );
   }
 
   logStaffActivity(
@@ -3868,6 +4241,162 @@ app.post('/api/admin/payments/:id/review', requireStaff('manage_payments'), (req
     id,
     status === 'approved' ? `قبول وتفعيل طلب الدفع #${id}` : `رفض طلب الدفع #${id}`,
     status === 'approved' ? `Approved payment #${id}` : `Rejected payment #${id}`
+  );
+  res.json({ ok: true });
+});
+
+// --- Discount / Promo Codes ---
+app.get('/api/admin/discount-codes', requireStaff('manage_payments'), (_req: AuthenticatedRequest, res: Response) => {
+  const rows = db
+    .prepare(
+      `SELECT d.*, c.title_ar as course_title_ar, c.title_en as course_title_en
+       FROM discount_codes d
+       LEFT JOIN courses c ON c.id = d.course_id
+       ORDER BY d.id DESC`
+    )
+    .all() as any[];
+
+  const paidCourses = (db.prepare('SELECT * FROM courses ORDER BY id DESC').all() as any[])
+    .map((c) => resolveCoursePricing(c))
+    .filter((c) => (c.effective_price ?? c.price ?? 0) > 0)
+    .map((c) => ({
+      id: c.id,
+      title_ar: c.title_ar,
+      title_en: c.title_en,
+      effective_price: c.effective_price ?? c.price,
+    }));
+
+  res.json({
+    discount_codes: rows.map((r) => ({
+      ...r,
+      is_active: Boolean(r.is_active),
+    })),
+    courses: paidCourses,
+  });
+});
+
+app.post('/api/admin/discount-codes', requireStaff('manage_payments'), (req: AuthenticatedRequest, res: Response) => {
+  const { code, discount_type, discount_value, course_id, max_uses, expires_at } = req.body || {};
+  const cleanCode = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+    res.status(400).json({ error: 'كود الخصم يجب أن يتكون من 3 إلى 32 حرفاً أو رقماً إنجليزياً فقط' });
+    return;
+  }
+  const cleanType = discount_type === 'fixed' ? 'fixed' : discount_type === 'percent' ? 'percent' : null;
+  if (!cleanType) {
+    res.status(400).json({ error: 'Discount type must be percent or fixed' });
+    return;
+  }
+  const cleanVal = Number(discount_value);
+  if (!Number.isFinite(cleanVal) || cleanVal <= 0) {
+    res.status(400).json({ error: 'قيمة الخصم يجب أن تكون أكبر من صفر' });
+    return;
+  }
+  if (cleanType === 'percent' && cleanVal > 100) {
+    res.status(400).json({ error: 'نسبة الخصم لا يمكن أن تتجاوز 100%' });
+    return;
+  }
+
+  let cleanCourseId: number | null = null;
+  if (course_id !== null && course_id !== undefined && String(course_id).trim() !== '') {
+    const cid = Number(course_id);
+    const existsCourse = db.prepare('SELECT id FROM courses WHERE id = ?').get(cid);
+    if (!existsCourse) {
+      res.status(404).json({ error: 'Selected course not found' });
+      return;
+    }
+    cleanCourseId = cid;
+  }
+
+  let cleanMaxUses: number | null = null;
+  if (max_uses !== null && max_uses !== undefined && String(max_uses).trim() !== '') {
+    const parsedMax = Math.floor(Number(max_uses));
+    if (!Number.isFinite(parsedMax) || parsedMax < 1) {
+      res.status(400).json({ error: 'الحد الأقصى للاستخدام يجب أن يكون 1 على الأقل' });
+      return;
+    }
+    cleanMaxUses = parsedMax;
+  }
+
+  let cleanExpiresAt: string | null = null;
+  if (typeof expires_at === 'string' && expires_at.trim()) {
+    const d = new Date(expires_at.trim());
+    if (Number.isNaN(d.getTime())) {
+      res.status(400).json({ error: 'تاريخ انتهاء الصلاحية غير صالح' });
+      return;
+    }
+    cleanExpiresAt = d.toISOString();
+  }
+
+  const dup = db.prepare('SELECT id FROM discount_codes WHERE UPPER(code) = ?').get(cleanCode);
+  if (dup) {
+    res.status(409).json({ error: 'كود الخصم مسجل مسبقاً، اختر كوداً آخر' });
+    return;
+  }
+
+  const result = db
+    .prepare(
+      `INSERT INTO discount_codes (code, discount_type, discount_value, course_id, max_uses, expires_at, is_active, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, 1, ?)`
+    )
+    .run(cleanCode, cleanType, cleanVal, cleanCourseId, cleanMaxUses, cleanExpiresAt, req.user!.id);
+
+  const created = db
+    .prepare(
+      `SELECT d.*, c.title_ar as course_title_ar, c.title_en as course_title_en
+       FROM discount_codes d
+       LEFT JOIN courses c ON c.id = d.course_id
+       WHERE d.id = ?`
+    )
+    .get(Number(result.lastInsertRowid)) as any;
+
+  logStaffActivity(
+    req.user!,
+    'create_discount_code',
+    'discount_code',
+    created.id,
+    `إنشاء كود خصم ${cleanCode} (${cleanType === 'percent' ? `${cleanVal}%` : `${cleanVal} EGP`})`,
+    `Created discount code ${cleanCode} (${cleanType === 'percent' ? `${cleanVal}%` : `${cleanVal} EGP`})`
+  );
+
+  res.status(201).json({ discount_code: { ...created, is_active: Boolean(created.is_active) } });
+});
+
+app.patch('/api/admin/discount-codes/:id/toggle', requireStaff('manage_payments'), (req: AuthenticatedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM discount_codes WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'Discount code not found' });
+    return;
+  }
+  const nextActive = existing.is_active ? 0 : 1;
+  db.prepare('UPDATE discount_codes SET is_active = ? WHERE id = ?').run(nextActive, id);
+  logStaffActivity(
+    req.user!,
+    'toggle_discount_code',
+    'discount_code',
+    id,
+    `${nextActive ? 'تفعيل' : 'إيقاف'} كود الخصم ${existing.code}`,
+    `${nextActive ? 'Enabled' : 'Disabled'} discount code ${existing.code}`
+  );
+  res.json({ ok: true, is_active: Boolean(nextActive) });
+});
+
+app.delete('/api/admin/discount-codes/:id', requireStaff('manage_payments'), (req: AuthenticatedRequest, res: Response) => {
+  const id = Number(req.params.id);
+  const existing = db.prepare('SELECT * FROM discount_codes WHERE id = ?').get(id) as any;
+  if (!existing) {
+    res.status(404).json({ error: 'Discount code not found' });
+    return;
+  }
+  db.prepare('DELETE FROM discount_codes WHERE id = ?').run(id);
+  logStaffActivity(
+    req.user!,
+    'delete_discount_code',
+    'discount_code',
+    id,
+    `حذف كود الخصم ${existing.code}`,
+    `Deleted discount code ${existing.code}`
   );
   res.json({ ok: true });
 });

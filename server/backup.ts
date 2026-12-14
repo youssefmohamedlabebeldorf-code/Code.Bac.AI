@@ -13,6 +13,8 @@ export const BACKUP_TABLES = [
   'enrollments',
   'lesson_progress',
   'lesson_exam_submissions',
+  'student_code_workspaces',
+  'discount_codes',
   'payments',
   'password_reset_requests',
   'certificates',
@@ -227,8 +229,15 @@ export function restoreFullBackup(rawPayload: unknown): { restored_tables: numbe
     throw new Error('النسخة الاحتياطية لا تحتوي على حسابات مستخدمين صالحة');
   }
 
-  // Always preserve current database state in a pre-restore snapshot before mutating
-  createAutoSnapshot('pre-restore', true);
+  // Preserve current database state in a pre-restore snapshot when non-empty
+  try {
+    const userCount = Number((db.prepare('SELECT COUNT(*) as c FROM users').get() as { c: number } | undefined)?.c || 0);
+    if (userCount > 0) {
+      createAutoSnapshot('pre-restore', true);
+    }
+  } catch {
+    // ignore pre-restore snapshot error
+  }
 
   let restoredTables = 0;
   db.exec('PRAGMA foreign_keys = OFF;');

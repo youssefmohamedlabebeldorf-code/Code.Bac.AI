@@ -1229,25 +1229,191 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
     } as T;
   }
 
+  if (pathname === '/api/discount-codes/validate' && method === 'POST') {
+    const user = await getCurrentUserFromSupabase();
+    if (!user) throw new Error('Authentication required');
+    const cid = Number(body.course_id);
+    const cleanCode = String(body.code || '').trim().toUpperCase();
+    const [courses, allCodes] = await Promise.all([
+      sbSelect('courses', { id: `eq.${cid}`, limit: '1' }),
+      loadDiscountCodesFromSupabase(),
+    ]);
+    const rawCourse = courses[0];
+    if (!rawCourse) throw new Error('Course not found');
+    const course = resolveCoursePricing(rawCourse);
+    const row = allCodes.find((d: any) => String(d.code || '').toUpperCase() === cleanCode);
+    if (!row || !row.is_active) throw new Error('كود الخصم غير صحيح أو غير مفعّل');
+    if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) throw new Error('انتهت صلاحية كود الخصم');
+    if (row.max_uses !== null && row.max_uses !== undefined && Number(row.used_count) >= Number(row.max_uses)) {
+      throw new Error('تم الوصول للحد الأقصى لاستخدام هذا الكود');
+    }
+    if (row.course_id !== null && row.course_id !== undefined && Number(row.course_id) !== cid) {
+      throw new Error('هذا الكود مخصص لدورة أخرى');
+    }
+    const basePrice = Math.max(0, Number(course.effective_price || 0));
+    if (basePrice <= 0) throw new Error('هذه الدورة مجانية بالفعل');
+    const discountAmount =
+      row.discount_type === 'fixed'
+        ? Math.min(basePrice, Number(row.discount_value || 0))
+        : Math.round(basePrice * (Math.min(100, Number(row.discount_value || 0)) / 100) * 100) / 100;
+    const finalAmount = Math.max(0, Math.round((basePrice - discountAmount) * 100) / 100);
+    return {
+      valid: true,
+      code: row.code,
+      discount_type: row.discount_type,
+      discount_value: Number(row.discount_value),
+      original_amount: basePrice,
+      discount_amount: discountAmount,
+      final_amount: finalAmount,
+    } as T;
+  }
+
   if (pathname === '/api/payments' && method === 'POST') {
     const user = await getCurrentUserFromSupabase();
     if (!user) throw new Error('Authentication required');
     const cid = Number(body.course_id);
     const courses = await sbSelect('courses', { id: `eq.${cid}`, limit: '1' });
-    const course = courses[0];
-    if (!course) throw new Error('Course not found');
+    const rawCourse = courses[0];
+    if (!rawCourse) throw new Error('Course not found');
+    const course = resolveCoursePricing(rawCourse);
 
-    const inserted = await sbInsert('payments', {
+    let originalAmount = Math.max(0, Number(course.effective_price || 0));
+    let discountAmount = 0;
+    let finalAmount = originalAmount;
+    let appliedCode = '';
+
+    if (typeof body.discount_code === 'string' && body.discount_code.trim()) {
+      const cleanCode = body.discount_code.trim().toUpperCase();
+      const allCodes = await loadDiscountCodesFromSupabase();
+      const row = allCodes.find((d: any) => String(d.code || '').toUpperCase() === cleanCode);
+      if (!row || !row.is_active) throw new Error('كود الخصم غير صحيح أو غير مفعّل');
+      if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) throw new Error('انتهت صلاحية كود الخصم');
+      if (row.max_uses !== null && row.max_uses !== undefined && Number(row.used_count) >= Number(row.max_uses)) {
+        throw new Error('تم الوصول للحد الأقصى لاستخدام هذا الكود');
+      }
+      if (row.course_id !== null && row.course_id !== undefined && Number(row.course_id) !== cid) {
+        throw new Error('هذا الكود مخصص لدورة أخرى');
+      }
+      discountAmount =
+        row.discount_type === 'fixed'
+          ? Math.min(originalAmount, Number(row.discount_value || 0))
+          : Math.round(originalAmount * (Math.min(100, Number(row.discount_value || 0)) / 100) * 100) / 100;
+      finalAmount = Math.max(0, Math.round((originalAmount - discountAmount) * 100) / 100);
+      appliedCode = row.code;
+      await incrementDiscountUsageInSupabase(row.id, 1);
+    }
+
+    if (finalAmount === 0 && appliedCode) {
+      await sbUpsert(
+        'enrollments',
+        { user_id: user.id, course_id: cid, granted_by: 'discount_code', status: 'active' },
+        'user_id,course_id'
+      );
+      return { status: 'approved', unlocked: true, amount: 0, discount_code: appliedCode } as T;
+    }
+
+    const basePayload = {
       user_id: user.id,
       course_id: cid,
-      amount: Number(body.amount || course.price || 0),
+      amount: finalAmount,
       method: body.method || 'vodafone_cash',
       sender_account: String(body.sender_account || ''),
       screenshot_data: String(body.screenshot_data || ''),
       status: 'pending',
       admin_note: '',
-    });
+    };
+
+    let inserted: any[];
+    try {
+      inserted = await sbInsert('payments', {
+        ...basePayload,
+        original_amount: originalAmount,
+        discount_amount: discountAmount,
+        discount_code: appliedCode,
+      });
+    } catch (err: any) {
+      if (err?.code === '42703' || String(err?.message || '').includes('does not exist')) {
+        inserted = await sbInsert('payments', basePayload);
+        if (appliedCode && inserted[0]?.id) {
+          await savePaymentDiscountMeta(Number(inserted[0].id), {
+            original_amount: originalAmount,
+            discount_amount: discountAmount,
+            discount_code: appliedCode,
+          });
+        }
+      } else {
+        throw err;
+      }
+    }
     return { payment: inserted[0] } as T;
+  }
+
+  // --- STUDENT MULTI-FILE CODE WORKSPACES ---
+  if (pathname === '/api/student/code-workspaces' && method === 'GET') {
+    const user = await getCurrentUserFromSupabase();
+    if (!user) throw new Error('Authentication required');
+    const scope = query.get('scope') || '';
+    const lessonIdParam = query.get('lesson_id');
+    const lessonId = lessonIdParam ? Number(lessonIdParam) : null;
+    const all = await loadStudentWorkspacesFromSupabase(user.id);
+    const filtered = all.filter((w) => {
+      if (scope === 'lesson' && lessonId) return w.scope === 'lesson' && w.lesson_id === lessonId;
+      if (scope === 'playground' || scope === 'lesson') return w.scope === scope;
+      return true;
+    });
+    return { workspaces: filtered } as T;
+  }
+
+  const wsItemMatch = pathname.match(/^\/api\/student\/code-workspaces\/([a-zA-Z0-9_-]{1,64})$/);
+  if (wsItemMatch && method === 'PUT') {
+    const user = await getCurrentUserFromSupabase();
+    if (!user) throw new Error('Authentication required');
+    const projectKey = wsItemMatch[1];
+    const cleanScope = body.scope === 'lesson' ? 'lesson' : 'playground';
+    const cleanLessonId = cleanScope === 'lesson' && body.lesson_id ? Number(body.lesson_id) : null;
+    const files = Array.isArray(body.files) ? body.files : [];
+    if (files.length === 0 || files.length > 40) {
+      throw new Error('Workspace must contain between 1 and 40 files');
+    }
+    const sanitizedFiles: { name: string; language: string; content: string }[] = [];
+    const seen = new Set<string>();
+    let totalBytes = 0;
+    for (const f of files) {
+      const cleaned = String(f?.name || '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!cleaned || cleaned.length > 100 || cleaned.includes('..') || cleaned.includes('//') || !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(cleaned)) {
+        throw new Error('Invalid filename in workspace');
+      }
+      if (seen.has(cleaned.toLowerCase())) throw new Error(`Duplicate filename: ${cleaned}`);
+      seen.add(cleaned.toLowerCase());
+      const content = typeof f?.content === 'string' ? f.content : '';
+      totalBytes += content.length;
+      if (totalBytes > 1024 * 1024) throw new Error('Workspace size exceeds 1MB limit');
+      sanitizedFiles.push({
+        name: cleaned,
+        language: String(f?.language || 'javascript'),
+        content,
+      });
+    }
+    const entryCandidate = String(body.entry_file || '').trim();
+    const entryFile = sanitizedFiles.some((f) => f.name === entryCandidate) ? entryCandidate : sanitizedFiles[0].name;
+    const workspace = {
+      project_key: projectKey,
+      title: String(body.title || 'My Project').trim().slice(0, 80) || 'My Project',
+      scope: cleanScope as 'playground' | 'lesson',
+      lesson_id: cleanLessonId,
+      entry_file: entryFile,
+      files: sanitizedFiles,
+      updated_at: new Date().toISOString(),
+    };
+    await saveStudentWorkspaceToSupabase(user.id, workspace);
+    return { workspace } as T;
+  }
+
+  if (wsItemMatch && method === 'DELETE') {
+    const user = await getCurrentUserFromSupabase();
+    if (!user) throw new Error('Authentication required');
+    await deleteStudentWorkspaceFromSupabase(user.id, wsItemMatch[1]);
+    return { ok: true } as T;
   }
 
   if (pathname === '/api/student/certificates' && method === 'GET') {
@@ -2038,18 +2204,23 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   // --- PAYMENTS ---
   if (pathname === '/api/admin/payments' && method === 'GET') {
     requireStaffAccess(user, 'manage_payments');
-    const [pays, users, courses] = await Promise.all([
+    const [pays, users, courses, discountMeta] = await Promise.all([
       sbSelect('payments', { order: 'id.desc' }),
       sbSelect('users', { select: 'id,full_name,email,phone' }),
       sbSelect('courses', { select: 'id,title_ar,title_en' }),
+      loadPaymentDiscountsMeta(),
     ]);
     const uMap = new Map(users.map((u: any) => [Number(u.id), u]));
     const cMap = new Map(courses.map((c: any) => [Number(c.id), c]));
     const enriched = pays.map((p: any) => {
       const stu = uMap.get(Number(p.user_id));
       const crs = cMap.get(Number(p.course_id));
+      const meta = discountMeta[String(p.id)] || {};
       return {
         ...p,
+        original_amount: p.original_amount ?? meta.original_amount ?? p.amount,
+        discount_amount: p.discount_amount ?? meta.discount_amount ?? 0,
+        discount_code: p.discount_code || meta.discount_code || '',
         student_name: stu?.full_name || '',
         student_email: stu?.email || '',
         student_phone: stu?.phone || '',
@@ -2078,6 +2249,8 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
   if (payReviewMatch && method === 'POST') {
     requireStaffAccess(user, 'manage_payments');
     const pid = Number(payReviewMatch[1]);
+    const prevRows = await sbSelect('payments', { id: `eq.${pid}`, limit: '1' });
+    const prev = prevRows[0];
     const updated = await sbUpdate('payments', { id: `eq.${pid}` }, {
       status: body.status,
       admin_note: String(body.admin_note || ''),
@@ -2091,6 +2264,14 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         { user_id: Number(p.user_id), course_id: Number(p.course_id), granted_by: 'payment_approved', status: 'active' },
         'user_id,course_id'
       );
+    } else if (prev && prev.status === 'pending' && body.status === 'rejected') {
+      const meta = await loadPaymentDiscountsMeta();
+      const usedCode = prev.discount_code || meta[String(pid)]?.discount_code;
+      if (usedCode) {
+        const codes = await loadDiscountCodesFromSupabase();
+        const found = codes.find((d: any) => String(d.code).toUpperCase() === String(usedCode).toUpperCase());
+        if (found) await incrementDiscountUsageInSupabase(found.id, -1);
+      }
     }
     return { ok: true, payment: p } as T;
   }
@@ -2112,6 +2293,76 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
         monthlyBreakdown: [],
       },
     } as T;
+  }
+
+  // --- DISCOUNT CODES ---
+  if (pathname === '/api/admin/discount-codes' && method === 'GET') {
+    requireStaffAccess(user, 'manage_payments');
+    const [codes, courses] = await Promise.all([
+      loadDiscountCodesFromSupabase(),
+      sbSelect('courses', { order: 'id.desc' }),
+    ]);
+    const cMap = new Map(courses.map((c: any) => [Number(c.id), c]));
+    return {
+      discount_codes: codes.map((d: any) => {
+        const crs = d.course_id ? cMap.get(Number(d.course_id)) : null;
+        return {
+          ...d,
+          course_title_ar: crs?.title_ar || null,
+          course_title_en: crs?.title_en || null,
+          is_active: Boolean(d.is_active),
+        };
+      }),
+      courses: courses
+        .map((c: any) => resolveCoursePricing(c))
+        .filter((c: any) => (c.effective_price ?? c.price ?? 0) > 0)
+        .map((c: any) => ({
+          id: c.id,
+          title_ar: c.title_ar,
+          title_en: c.title_en,
+          effective_price: c.effective_price ?? c.price,
+        })),
+    } as T;
+  }
+
+  if (pathname === '/api/admin/discount-codes' && method === 'POST') {
+    requireStaffAccess(user, 'manage_payments');
+    const cleanCode = String(body.code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,32}$/.test(cleanCode)) {
+      throw new Error('كود الخصم يجب أن يتكون من 3 إلى 32 حرفاً (أحرف إنجليزية أو أرقام أو - أو _)');
+    }
+    const val = Number(body.discount_value || 0);
+    const dtype = body.discount_type === 'fixed' ? 'fixed' : 'percent';
+    if (val <= 0 || (dtype === 'percent' && val > 100)) {
+      throw new Error('قيمة الخصم غير صالحة');
+    }
+    const created = await createDiscountCodeInSupabase({
+      code: cleanCode,
+      discount_type: dtype,
+      discount_value: val,
+      course_id: body.course_id ? Number(body.course_id) : null,
+      max_uses: body.max_uses ? Number(body.max_uses) : null,
+      used_count: 0,
+      expires_at: body.expires_at || null,
+      is_active: true,
+      created_by: user?.id || null,
+    });
+    return { discount_code: created } as T;
+  }
+
+  const toggleDiscMatch = pathname.match(/^\/api\/admin\/discount-codes\/(\d+)\/toggle$/);
+  if (toggleDiscMatch && method === 'PATCH') {
+    requireStaffAccess(user, 'manage_payments');
+    const did = Number(toggleDiscMatch[1]);
+    const nextActive = await toggleDiscountCodeInSupabase(did);
+    return { ok: true, is_active: nextActive } as T;
+  }
+
+  const delDiscMatch = pathname.match(/^\/api\/admin\/discount-codes\/(\d+)$/);
+  if (delDiscMatch && method === 'DELETE') {
+    requireStaffAccess(user, 'manage_payments');
+    await deleteDiscountCodeInSupabase(Number(delDiscMatch[1]));
+    return { ok: true } as T;
   }
 
   // --- SUPERVISORS & PASSCODES ---
@@ -2913,4 +3164,185 @@ function qBy(map: Map<number, LessonExamQuestion[]>, key: number): LessonExamQue
     map.set(key, arr);
   }
   return arr;
+}
+
+async function readSettingsJson<T>(key: string, fallback: T): Promise<T> {
+  try {
+    const rows = await sbSelect<{ key: string; value: string }>('settings', { key: `eq.${key}`, limit: '1' });
+    if (!rows[0]?.value) return fallback;
+    return JSON.parse(rows[0].value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeSettingsJson(key: string, value: unknown): Promise<void> {
+  await sbUpsert(
+    'settings',
+    { key, value: JSON.stringify(value), updated_at: new Date().toISOString() },
+    'key'
+  );
+}
+
+async function loadDiscountCodesFromSupabase(): Promise<any[]> {
+  try {
+    return await sbSelect('discount_codes', { order: 'id.desc' });
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>('discount_codes_json', []);
+      return Array.isArray(list) ? list : [];
+    }
+    throw err;
+  }
+}
+
+async function createDiscountCodeInSupabase(payload: Record<string, any>): Promise<any> {
+  try {
+    const inserted = await sbInsert('discount_codes', payload);
+    return inserted[0];
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>('discount_codes_json', []);
+      if (list.some((d) => String(d.code).toUpperCase() === payload.code)) {
+        throw new Error('كود الخصم هذا موجود بالفعل');
+      }
+      const nextId = list.reduce((m, d) => Math.max(m, Number(d.id || 0)), 0) + 1;
+      const item = { ...payload, id: nextId, created_at: new Date().toISOString() };
+      await writeSettingsJson('discount_codes_json', [item, ...list]);
+      return item;
+    }
+    throw err;
+  }
+}
+
+async function toggleDiscountCodeInSupabase(id: number): Promise<boolean> {
+  try {
+    const rows = await sbSelect('discount_codes', { id: `eq.${id}`, limit: '1' });
+    const nextActive = !rows[0]?.is_active;
+    await sbUpdate('discount_codes', { id: `eq.${id}` }, { is_active: nextActive });
+    return nextActive;
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>('discount_codes_json', []);
+      let nextActive = true;
+      const updated = list.map((d) => {
+        if (Number(d.id) === id) {
+          nextActive = !d.is_active;
+          return { ...d, is_active: nextActive };
+        }
+        return d;
+      });
+      await writeSettingsJson('discount_codes_json', updated);
+      return nextActive;
+    }
+    throw err;
+  }
+}
+
+async function deleteDiscountCodeInSupabase(id: number): Promise<void> {
+  try {
+    await sbDelete('discount_codes', { id: `eq.${id}` });
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>('discount_codes_json', []);
+      await writeSettingsJson('discount_codes_json', list.filter((d) => Number(d.id) !== id));
+      return;
+    }
+    throw err;
+  }
+}
+
+async function incrementDiscountUsageInSupabase(id: number, delta: number): Promise<void> {
+  try {
+    const rows = await sbSelect('discount_codes', { id: `eq.${id}`, limit: '1' });
+    if (rows[0]) {
+      const nextCount = Math.max(0, Number(rows[0].used_count || 0) + delta);
+      await sbUpdate('discount_codes', { id: `eq.${id}` }, { used_count: nextCount });
+    }
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>('discount_codes_json', []);
+      const updated = list.map((d) =>
+        Number(d.id) === id ? { ...d, used_count: Math.max(0, Number(d.used_count || 0) + delta) } : d
+      );
+      await writeSettingsJson('discount_codes_json', updated);
+      return;
+    }
+    throw err;
+  }
+}
+
+async function loadPaymentDiscountsMeta(): Promise<Record<string, any>> {
+  return readSettingsJson<Record<string, any>>('payment_discounts_json', {});
+}
+
+async function savePaymentDiscountMeta(paymentId: number, meta: Record<string, any>): Promise<void> {
+  const cur = await loadPaymentDiscountsMeta();
+  cur[String(paymentId)] = meta;
+  await writeSettingsJson('payment_discounts_json', cur);
+}
+
+async function loadStudentWorkspacesFromSupabase(userId: number): Promise<any[]> {
+  try {
+    const rows = await sbSelect('student_code_workspaces', {
+      user_id: `eq.${userId}`,
+      order: 'updated_at.desc',
+    });
+    return rows.map((r: any) => ({
+      project_key: r.project_key,
+      title: r.title,
+      scope: r.scope,
+      lesson_id: r.lesson_id !== null && r.lesson_id !== undefined ? Number(r.lesson_id) : null,
+      entry_file: r.entry_file,
+      files: typeof r.files_json === 'string' ? JSON.parse(r.files_json || '[]') : Array.isArray(r.files_json) ? r.files_json : [],
+      updated_at: r.updated_at,
+    }));
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>(`student_workspaces_u_${userId}`, []);
+      return Array.isArray(list) ? list : [];
+    }
+    throw err;
+  }
+}
+
+async function saveStudentWorkspaceToSupabase(userId: number, workspace: any): Promise<void> {
+  try {
+    await sbUpsert(
+      'student_code_workspaces',
+      {
+        user_id: userId,
+        project_key: workspace.project_key,
+        title: workspace.title,
+        scope: workspace.scope,
+        lesson_id: workspace.lesson_id,
+        entry_file: workspace.entry_file,
+        files_json: JSON.stringify(workspace.files),
+        updated_at: workspace.updated_at,
+      },
+      'user_id,project_key'
+    );
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>(`student_workspaces_u_${userId}`, []);
+      const filtered = (Array.isArray(list) ? list : []).filter((w) => w.project_key !== workspace.project_key);
+      await writeSettingsJson(`student_workspaces_u_${userId}`, [workspace, ...filtered].slice(0, 30));
+      return;
+    }
+    throw err;
+  }
+}
+
+async function deleteStudentWorkspaceFromSupabase(userId: number, projectKey: string): Promise<void> {
+  try {
+    await sbDelete('student_code_workspaces', { user_id: `eq.${userId}`, project_key: `eq.${projectKey}` });
+  } catch (err) {
+    if (isSchemaMissingError(err)) {
+      const list = await readSettingsJson<any[]>(`student_workspaces_u_${userId}`, []);
+      const filtered = (Array.isArray(list) ? list : []).filter((w) => w.project_key !== projectKey);
+      await writeSettingsJson(`student_workspaces_u_${userId}`, filtered);
+      return;
+    }
+    throw err;
+  }
 }

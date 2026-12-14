@@ -1,9 +1,39 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, XCircle, Eye, Banknote, CalendarDays, CalendarRange, Trash2 } from 'lucide-react';
+import {
+  CheckCircle2,
+  XCircle,
+  Eye,
+  Banknote,
+  CalendarDays,
+  CalendarRange,
+  Trash2,
+  Tag,
+  Plus,
+  Shuffle,
+  Copy,
+  Check,
+  Power,
+} from 'lucide-react';
 import { useApp } from '../../context/AppContext.tsx';
 import { t } from '../../lib/i18n.ts';
 import { apiFetch } from '../../lib/api.ts';
-import type { IncomeSummary, PaymentRequest, PaymentStatus } from '../../types.ts';
+import type { DiscountCode, DiscountType, IncomeSummary, PaymentRequest, PaymentStatus } from '../../types.ts';
+
+interface DiscountCourseOption {
+  id: number;
+  title_ar: string;
+  title_en: string;
+  effective_price: number;
+}
+
+function generateRandomCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return `CPA-${suffix}`;
+}
 
 export const PaymentsManager: React.FC = () => {
   const { lang, notify } = useApp();
@@ -26,6 +56,19 @@ export const PaymentsManager: React.FC = () => {
   const [confirmClearIncome, setConfirmClearIncome] = useState(false);
   const [clearingIncome, setClearingIncome] = useState(false);
 
+  // Discount / Promo Codes state
+  const [discountCodes, setDiscountCodes] = useState<DiscountCode[]>([]);
+  const [paidCourses, setPaidCourses] = useState<DiscountCourseOption[]>([]);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newCode, setNewCode] = useState('');
+  const [newType, setNewType] = useState<DiscountType>('percent');
+  const [newValue, setNewValue] = useState('20');
+  const [newCourseId, setNewCourseId] = useState('');
+  const [newMaxUses, setNewMaxUses] = useState('');
+  const [newExpiresAt, setNewExpiresAt] = useState('');
+  const [creatingCode, setCreatingCode] = useState(false);
+  const [copiedCodeId, setCopiedCodeId] = useState<number | null>(null);
+
   const loadPayments = async () => {
     try {
       const data = await apiFetch<{ payments: PaymentRequest[]; incomeSummary?: IncomeSummary }>('/api/admin/payments');
@@ -42,8 +85,21 @@ export const PaymentsManager: React.FC = () => {
     }
   };
 
+  const loadDiscountCodes = async () => {
+    try {
+      const data = await apiFetch<{ discount_codes: DiscountCode[]; courses: DiscountCourseOption[] }>(
+        '/api/admin/discount-codes'
+      );
+      setDiscountCodes(Array.isArray(data?.discount_codes) ? data.discount_codes : []);
+      setPaidCourses(Array.isArray(data?.courses) ? data.courses : []);
+    } catch {
+      // ignore if initial load fails
+    }
+  };
+
   useEffect(() => {
     loadPayments();
+    loadDiscountCodes();
   }, []);
 
   const handleReview = async (id: number, status: 'approved' | 'rejected', note?: string) => {
@@ -54,13 +110,18 @@ export const PaymentsManager: React.FC = () => {
       });
       notify(
         status === 'approved'
-          ? lang === 'ar' ? 'تم تأكيد الدفع وتفعيل الدورة للطالب' : 'Payment approved and course unlocked'
-          : lang === 'ar' ? 'تم رفض طلب الدفع' : 'Payment rejected',
+          ? lang === 'ar'
+            ? 'تم تأكيد الدفع وتفعيل الدورة للطالب'
+            : 'Payment approved and course unlocked'
+          : lang === 'ar'
+            ? 'تم رفض طلب الدفع'
+            : 'Payment rejected',
         'success'
       );
       setInspectItem(null);
       setAdminNote('');
       loadPayments();
+      loadDiscountCodes();
     } catch (err: any) {
       notify(err.message, 'error');
     }
@@ -86,6 +147,88 @@ export const PaymentsManager: React.FC = () => {
       notify(err.message, 'error');
     } finally {
       setClearingIncome(false);
+    }
+  };
+
+  const handleCreateDiscountCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newCode.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,32}$/.test(cleaned)) {
+      notify(
+        lang === 'ar'
+          ? 'كود الخصم يجب أن يتكون من 3 إلى 32 حرفاً أو رقماً إنجليزياً فقط'
+          : 'Discount code must be 3-32 English letters, numbers, hyphens, or underscores',
+        'error'
+      );
+      return;
+    }
+    const valNum = Number(newValue);
+    if (!Number.isFinite(valNum) || valNum <= 0 || (newType === 'percent' && valNum > 100)) {
+      notify(
+        lang === 'ar'
+          ? newType === 'percent'
+            ? 'نسبة الخصم يجب أن تكون بين 1 و 100%'
+            : 'قيمة الخصم يجب أن تكون أكبر من صفر'
+          : 'Please enter a valid discount value',
+        'error'
+      );
+      return;
+    }
+
+    setCreatingCode(true);
+    try {
+      await apiFetch('/api/admin/discount-codes', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: cleaned,
+          discount_type: newType,
+          discount_value: valNum,
+          course_id: newCourseId ? Number(newCourseId) : null,
+          max_uses: newMaxUses ? Number(newMaxUses) : null,
+          expires_at: newExpiresAt || null,
+        }),
+      });
+      notify(lang === 'ar' ? `تم إنشاء كود الخصم ${cleaned} بنجاح` : `Discount code ${cleaned} created`, 'success');
+      setNewCode('');
+      setNewValue('20');
+      setNewCourseId('');
+      setNewMaxUses('');
+      setNewExpiresAt('');
+      setShowCreateForm(false);
+      await loadDiscountCodes();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    } finally {
+      setCreatingCode(false);
+    }
+  };
+
+  const handleToggleCode = async (id: number) => {
+    try {
+      await apiFetch(`/api/admin/discount-codes/${id}/toggle`, { method: 'PATCH' });
+      await loadDiscountCodes();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleDeleteCode = async (id: number) => {
+    try {
+      await apiFetch(`/api/admin/discount-codes/${id}`, { method: 'DELETE' });
+      notify(lang === 'ar' ? 'تم حذف كود الخصم' : 'Discount code deleted', 'info');
+      await loadDiscountCodes();
+    } catch (err: any) {
+      notify(err.message, 'error');
+    }
+  };
+
+  const handleCopyCode = async (id: number, code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCodeId(id);
+      setTimeout(() => setCopiedCodeId(null), 1500);
+    } catch {
+      // ignore
     }
   };
 
@@ -135,7 +278,7 @@ export const PaymentsManager: React.FC = () => {
                 onClick={handleClearIncomeLog}
                 className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer disabled:opacity-60"
               >
-                {clearingIncome ? '...' : (lang === 'ar' ? 'تأكيد حذف سجل الدخل' : 'Confirm Clear')}
+                {clearingIncome ? '...' : lang === 'ar' ? 'تأكيد حذف سجل الدخل' : 'Confirm Clear'}
               </button>
               <button
                 type="button"
@@ -198,7 +341,9 @@ export const PaymentsManager: React.FC = () => {
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-44 overflow-y-auto text-xs">
                 {(income.dailyBreakdown || []).map((d) => (
                   <div key={d.day} className="py-2 flex items-center justify-between tabular-nums">
-                    <span className="font-mono text-slate-600 dark:text-slate-300" dir="ltr">{d.day}</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-300" dir="ltr">
+                      {d.day}
+                    </span>
                     <span className="font-bold text-emerald-700 dark:text-emerald-400">
                       {d.total.toLocaleString()} {labels.egp} ({d.count})
                     </span>
@@ -214,7 +359,9 @@ export const PaymentsManager: React.FC = () => {
               <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-44 overflow-y-auto text-xs">
                 {(income.monthlyBreakdown || []).map((m) => (
                   <div key={m.month} className="py-2 flex items-center justify-between tabular-nums">
-                    <span className="font-mono text-slate-600 dark:text-slate-300" dir="ltr">{m.month}</span>
+                    <span className="font-mono text-slate-600 dark:text-slate-300" dir="ltr">
+                      {m.month}
+                    </span>
                     <span className="font-bold text-blue-700 dark:text-blue-400">
                       {m.total.toLocaleString()} {labels.egp} ({m.count})
                     </span>
@@ -226,6 +373,271 @@ export const PaymentsManager: React.FC = () => {
         )}
       </div>
 
+      {/* Discount / Promo Codes Manager */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Tag className="w-5 h-5 text-[#F97316]" />
+              <span>{lang === 'ar' ? 'أكواد الخصم (الكوبونات)' : 'Discount & Promo Codes'}</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {lang === 'ar'
+                ? 'أنشئ أكواد خصم بنسبة مئوية أو مبلغ ثابت لدورة محددة أو لجميع الدورات المدفوعة.'
+                : 'Create percentage or fixed-amount promo codes for specific courses or all paid courses.'}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowCreateForm((v) => !v);
+              if (!showCreateForm && !newCode) {
+                setNewCode(generateRandomCode());
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F97316] hover:bg-orange-600 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{showCreateForm ? (lang === 'ar' ? 'إغلاق النموذج' : 'Close Form') : lang === 'ar' ? 'إنشاء كود خصم' : 'New Discount Code'}</span>
+          </button>
+        </div>
+
+        {showCreateForm && (
+          <form
+            onSubmit={handleCreateDiscountCode}
+            className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {lang === 'ar' ? 'كود الخصم' : 'Promo Code'}
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    required
+                    dir="ltr"
+                    value={newCode}
+                    onChange={(e) => setNewCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+                    placeholder="SAVE20"
+                    maxLength={32}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono font-bold uppercase"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setNewCode(generateRandomCode())}
+                    title={lang === 'ar' ? 'توليد كود عشوائي' : 'Generate random code'}
+                    className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                  >
+                    <Shuffle className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {lang === 'ar' ? 'نوع الخصم' : 'Discount Type'}
+                </label>
+                <select
+                  value={newType}
+                  onChange={(e) => setNewType(e.target.value === 'fixed' ? 'fixed' : 'percent')}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium"
+                >
+                  <option value="percent">{lang === 'ar' ? 'نسبة مئوية (%)' : 'Percentage (%)'}</option>
+                  <option value="fixed">{lang === 'ar' ? `مبلغ ثابت (${labels.egp})` : `Fixed Amount (${labels.egp})`}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {newType === 'percent'
+                    ? lang === 'ar'
+                      ? 'نسبة الخصم (1 - 100%)'
+                      : 'Discount % (1 - 100)'
+                    : lang === 'ar'
+                      ? `قيمة الخصم (${labels.egp})`
+                      : `Discount Amount (${labels.egp})`}
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={newType === 'percent' ? 100 : undefined}
+                  step="any"
+                  dir="ltr"
+                  value={newValue}
+                  onChange={(e) => setNewValue(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {lang === 'ar' ? 'ينطبق على' : 'Applies To'}
+                </label>
+                <select
+                  value={newCourseId}
+                  onChange={(e) => setNewCourseId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                >
+                  <option value="">{lang === 'ar' ? 'جميع الدورات المدفوعة' : 'All Paid Courses'}</option>
+                  {paidCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {(lang === 'ar' ? c.title_ar : c.title_en) || c.title_en} ({c.effective_price} {labels.egp})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {lang === 'ar' ? 'الحد الأقصى للاستخدام (اختياري)' : 'Max Uses (Optional)'}
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  dir="ltr"
+                  value={newMaxUses}
+                  onChange={(e) => setNewMaxUses(e.target.value)}
+                  placeholder={lang === 'ar' ? 'غير محدود' : 'Unlimited'}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm tabular-nums"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">
+                  {lang === 'ar' ? 'تاريخ الانتهاء (اختياري)' : 'Expiration Date (Optional)'}
+                </label>
+                <input
+                  type="datetime-local"
+                  dir="ltr"
+                  value={newExpiresAt}
+                  onChange={(e) => setNewExpiresAt(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCreateForm(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="submit"
+                disabled={creatingCode}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{creatingCode ? '...' : lang === 'ar' ? 'حفظ وتفعيل الكود' : 'Create Code'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {discountCodes.length === 0 ? (
+          <div className="text-center py-6 text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+            {lang === 'ar'
+              ? 'لا توجد أكواد خصم مسجلة بعد. اضغط "إنشاء كود خصم" لإضافة أول كوبون.'
+              : 'No discount codes created yet. Click "New Discount Code" to add one.'}
+          </div>
+        ) : (
+          <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+            <table className="w-full text-xs sm:text-sm text-start">
+              <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+                <tr>
+                  <th className="p-3 text-start font-semibold">{lang === 'ar' ? 'الكود' : 'Code'}</th>
+                  <th className="p-3 text-start font-semibold">{lang === 'ar' ? 'قيمة الخصم' : 'Discount'}</th>
+                  <th className="p-3 text-start font-semibold">{lang === 'ar' ? 'النطاق' : 'Scope'}</th>
+                  <th className="p-3 text-start font-semibold">{lang === 'ar' ? 'الاستخدام' : 'Usage'}</th>
+                  <th className="p-3 text-start font-semibold">{lang === 'ar' ? 'الحالة' : 'Status'}</th>
+                  <th className="p-3 text-end font-semibold">{lang === 'ar' ? 'إجراءات' : 'Actions'}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {discountCodes.map((dc) => {
+                  const isExpired = dc.expires_at ? new Date(dc.expires_at).getTime() <= Date.now() : false;
+                  const isExhausted = dc.max_uses !== null && dc.used_count >= dc.max_uses;
+                  return (
+                    <tr key={dc.id}>
+                      <td className="p-3">
+                        <div className="inline-flex items-center gap-2">
+                          <code className="font-mono font-bold text-slate-900 dark:text-white" dir="ltr">
+                            {dc.code}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyCode(dc.id, dc.code)}
+                            title={lang === 'ar' ? 'نسخ الكود' : 'Copy'}
+                            className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                          >
+                            {copiedCodeId === dc.id ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </td>
+                      <td className="p-3 font-bold text-[#F97316] tabular-nums">
+                        {dc.discount_type === 'percent' ? `${dc.discount_value}%` : `${dc.discount_value} ${labels.egp}`}
+                      </td>
+                      <td className="p-3 text-xs text-slate-600 dark:text-slate-300">
+                        {dc.course_id
+                          ? (lang === 'ar' ? dc.course_title_ar : dc.course_title_en) || `#${dc.course_id}`
+                          : lang === 'ar'
+                            ? 'جميع الدورات المدفوعة'
+                            : 'All Paid Courses'}
+                        {dc.expires_at && (
+                          <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                            {lang === 'ar' ? 'ينتهي:' : 'Expires:'}{' '}
+                            {new Date(dc.expires_at).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US')}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-3 font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300" dir="ltr">
+                        {dc.used_count} / {dc.max_uses ?? '∞'}
+                      </td>
+                      <td className="p-3 text-xs font-semibold">
+                        {!dc.is_active ? (
+                          <span className="text-slate-400">{lang === 'ar' ? 'متوقف' : 'Paused'}</span>
+                        ) : isExpired ? (
+                          <span className="text-rose-600">{lang === 'ar' ? 'منتهي الصلاحية' : 'Expired'}</span>
+                        ) : isExhausted ? (
+                          <span className="text-amber-600">{lang === 'ar' ? 'مكتمل الاستخدام' : 'Limit Reached'}</span>
+                        ) : (
+                          <span className="text-emerald-600">{lang === 'ar' ? 'مفعّل' : 'Active'}</span>
+                        )}
+                      </td>
+                      <td className="p-3 text-end">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCode(dc.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            <span>{dc.is_active ? (lang === 'ar' ? 'إيقاف' : 'Pause') : lang === 'ar' ? 'تفعيل' : 'Enable'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteCode(dc.id)}
+                            title={lang === 'ar' ? 'حذف' : 'Delete'}
+                            className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Payment Verification Table */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -280,90 +692,105 @@ export const PaymentsManager: React.FC = () => {
                   <th className="p-3.5 text-start font-semibold">{lang === 'ar' ? 'التحقق والموافقة' : 'Approval'}</th>
                 </tr>
               </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {(filtered || []).map((p) => (
-                <tr key={p.id}>
-                  <td className="p-3.5">
-                    <div className="font-semibold text-slate-900 dark:text-white">{p.student_name}</div>
-                    <div className="text-xs text-slate-500 font-mono" dir="ltr">
-                      {p.student_phone || (p.student_email?.endsWith('@phone.local') ? '' : p.student_email)}
-                    </div>
-                  </td>
-                  <td className="p-3.5 font-medium">
-                    <div>{lang === 'ar' ? p.course_title_ar : p.course_title_en}</div>
-                    <div className="text-xs text-blue-600 dark:text-blue-400 tabular-nums">{p.amount} {labels.egp}</div>
-                  </td>
-                  <td className="p-3.5 text-xs">
-                    <div className="font-semibold">{p.method === 'vodafone_cash' ? labels.vodafoneCash : labels.instapay}</div>
-                    {p.sender_account ? (
-                      <div className="font-mono text-slate-700 dark:text-slate-300 mt-0.5" dir="ltr">
-                        {p.sender_account}
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {(filtered || []).map((p) => (
+                  <tr key={p.id}>
+                    <td className="p-3.5">
+                      <div className="font-semibold text-slate-900 dark:text-white">{p.student_name}</div>
+                      <div className="text-xs text-slate-500 font-mono" dir="ltr">
+                        {p.student_phone || (p.student_email?.endsWith('@phone.local') ? '' : p.student_email)}
                       </div>
-                    ) : (
-                      <div className="text-slate-400 italic mt-0.5">
-                        {lang === 'ar' ? 'أُرسلت الصورة فقط' : 'Screenshot only'}
+                    </td>
+                    <td className="p-3.5 font-medium">
+                      <div>{lang === 'ar' ? p.course_title_ar : p.course_title_en}</div>
+                      <div className="text-xs text-blue-600 dark:text-blue-400 tabular-nums">
+                        {p.amount} {labels.egp}
+                        {p.discount_code ? (
+                          <span className="text-slate-500 dark:text-slate-400 font-normal">
+                            {' '}
+                            · <span className="font-mono text-[#F97316]">{p.discount_code}</span> (-{p.discount_amount || 0}{' '}
+                            {labels.egp})
+                          </span>
+                        ) : null}
                       </div>
-                    )}
-                  </td>
-                  <td className="p-3.5">
-                    {p.screenshot_data ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setInspectItem(p);
-                          setAdminNote(p.admin_note || '');
-                        }}
-                        className="inline-flex items-center gap-2 p-1.5 pe-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <img
-                          src={p.screenshot_data}
-                          alt="Proof thumbnail"
-                          className="w-10 h-10 rounded object-cover border border-slate-200 dark:border-slate-700"
-                        />
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
-                          <Eye className="w-3.5 h-3.5" />
-                          <span>{lang === 'ar' ? 'فحص الصورة' : 'Inspect'}</span>
-                        </span>
-                      </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">-</span>
-                    )}
-                  </td>
-                  <td className="p-3.5">
-                    {p.status === 'pending' ? (
-                      <div className="flex flex-wrap items-center gap-2">
+                    </td>
+                    <td className="p-3.5 text-xs">
+                      <div className="font-semibold">{p.method === 'vodafone_cash' ? labels.vodafoneCash : labels.instapay}</div>
+                      {p.sender_account ? (
+                        <div className="font-mono text-slate-700 dark:text-slate-300 mt-0.5" dir="ltr">
+                          {p.sender_account}
+                        </div>
+                      ) : (
+                        <div className="text-slate-400 italic mt-0.5">
+                          {lang === 'ar' ? 'أُرسلت الصورة فقط' : 'Screenshot only'}
+                        </div>
+                      )}
+                    </td>
+                    <td className="p-3.5">
+                      {p.screenshot_data ? (
                         <button
                           type="button"
-                          onClick={() => handleReview(p.id, 'approved')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          onClick={() => {
+                            setInspectItem(p);
+                            setAdminNote(p.admin_note || '');
+                          }}
+                          className="inline-flex items-center gap-2 p-1.5 pe-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{lang === 'ar' ? 'موافقة وتفعيل' : 'Approve'}</span>
+                          <img
+                            src={p.screenshot_data}
+                            alt="Proof thumbnail"
+                            className="w-10 h-10 rounded object-cover border border-slate-200 dark:border-slate-700"
+                          />
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{lang === 'ar' ? 'فحص الصورة' : 'Inspect'}</span>
+                          </span>
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => handleReview(p.id, 'rejected')}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          <XCircle className="w-3.5 h-3.5" />
-                          <span>{lang === 'ar' ? 'رفض' : 'Reject'}</span>
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="space-y-0.5">
-                        <span className={`text-xs font-semibold ${p.status === 'approved' ? 'text-emerald-600' : 'text-rose-600'}`}>
-                          {p.status === 'approved' ? (lang === 'ar' ? 'تمت الموافقة' : 'Approved') : (lang === 'ar' ? 'مرفوض' : 'Rejected')}
-                        </span>
-                        {p.admin_note && <div className="text-[11px] text-slate-500">{p.admin_note}</div>}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                      ) : (
+                        <span className="text-xs text-slate-400">-</span>
+                      )}
+                    </td>
+                    <td className="p-3.5">
+                      {p.status === 'pending' ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleReview(p.id, 'approved')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{lang === 'ar' ? 'موافقة وتفعيل' : 'Approve'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleReview(p.id, 'rejected')}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>{lang === 'ar' ? 'رفض' : 'Reject'}</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-0.5">
+                          <span className={`text-xs font-semibold ${p.status === 'approved' ? 'text-emerald-600' : 'text-rose-600'}`}>
+                            {p.status === 'approved'
+                              ? lang === 'ar'
+                                ? 'تمت الموافقة'
+                                : 'Approved'
+                              : lang === 'ar'
+                                ? 'مرفوض'
+                                : 'Rejected'}
+                          </span>
+                          {p.admin_note && <div className="text-[11px] text-slate-500">{p.admin_note}</div>}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {/* Full Proof Inspection & Approval Modal */}
@@ -378,7 +805,17 @@ export const PaymentsManager: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 tabular-nums">
                   <span>{lang === 'ar' ? inspectItem.course_title_ar : inspectItem.course_title_en}</span>
                   <span>·</span>
-                  <span className="font-bold text-blue-600 dark:text-blue-400">{inspectItem.amount} {labels.egp}</span>
+                  <span className="font-bold text-blue-600 dark:text-blue-400">
+                    {inspectItem.amount} {labels.egp}
+                  </span>
+                  {inspectItem.discount_code && (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono text-[#F97316]">
+                        {inspectItem.discount_code} (-{inspectItem.discount_amount || 0} {labels.egp})
+                      </span>
+                    </>
+                  )}
                   <span>·</span>
                   <span>{inspectItem.method === 'vodafone_cash' ? labels.vodafoneCash : labels.instapay}</span>
                   {inspectItem.sender_account && (

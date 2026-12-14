@@ -16,7 +16,56 @@ function resolveDbPath(): string {
 
 export const DB_PATH = resolveDbPath();
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
-export const db = new DatabaseSync(DB_PATH);
+
+function quarantineCorruptDb(dbPath: string): void {
+  const stamp = Date.now();
+  for (const suffix of ['', '-wal', '-shm']) {
+    const target = `${dbPath}${suffix}`;
+    try {
+      if (fs.existsSync(target)) {
+        if (suffix === '') {
+          fs.renameSync(target, `${dbPath}.corrupt-${stamp}`);
+        } else {
+          fs.unlinkSync(target);
+        }
+      }
+    } catch {
+      try {
+        if (fs.existsSync(target)) fs.unlinkSync(target);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function openHealthyDatabase(dbPath: string): { instance: DatabaseSync; recovered: boolean } {
+  let instance: DatabaseSync | null = null;
+  try {
+    instance = new DatabaseSync(dbPath);
+    instance.exec('PRAGMA busy_timeout = 5000;');
+    const check = instance.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    if (!check || check.quick_check !== 'ok') {
+      throw new Error(`SQLite integrity check failed: ${JSON.stringify(check)}`);
+    }
+    return { instance, recovered: false };
+  } catch (err) {
+    console.warn('[DB] Detected malformed SQLite database, rebuilding cleanly:', (err as Error)?.message || err);
+    try {
+      instance?.close();
+    } catch {
+      // ignore close error
+    }
+    quarantineCorruptDb(dbPath);
+    const fresh = new DatabaseSync(dbPath);
+    fresh.exec('PRAGMA busy_timeout = 5000;');
+    return { instance: fresh, recovered: true };
+  }
+}
+
+const opened = openHealthyDatabase(DB_PATH);
+export const db = opened.instance;
+export const wasRecoveredFromCorruption = opened.recovered;
 
 export function flushDatabaseWal(mode: 'PASSIVE' | 'TRUNCATE' = 'PASSIVE'): void {
   try {
@@ -27,6 +76,8 @@ export function flushDatabaseWal(mode: 'PASSIVE' | 'TRUNCATE' = 'PASSIVE'): void
 }
 
 db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA synchronous = NORMAL;');
+db.exec('PRAGMA wal_autocheckpoint = 100;');
 db.exec('PRAGMA foreign_keys = ON;');
 
 db.exec(`
@@ -473,9 +524,54 @@ db.exec(`
     FOREIGN KEY (sender_id) REFERENCES users(id) ON DELETE SET NULL
   );
 
+  CREATE TABLE IF NOT EXISTS discount_codes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    discount_type TEXT NOT NULL CHECK(discount_type IN ('percent', 'fixed')),
+    discount_value REAL NOT NULL,
+    course_id INTEGER,
+    max_uses INTEGER,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (course_id) REFERENCES courses(id) ON DELETE CASCADE,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS student_code_workspaces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    project_key TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT 'My Project',
+    scope TEXT NOT NULL DEFAULT 'playground' CHECK(scope IN ('playground', 'lesson')),
+    lesson_id INTEGER,
+    entry_file TEXT NOT NULL DEFAULT 'main.js',
+    files_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, project_key),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (lesson_id) REFERENCES lessons(id) ON DELETE CASCADE
+  );
+
   CREATE INDEX IF NOT EXISTS idx_student_notifications_user ON student_notifications(user_id, is_read, id DESC);
   CREATE INDEX IF NOT EXISTS idx_student_notifications_batch ON student_notifications(batch_id);
+  CREATE INDEX IF NOT EXISTS idx_student_code_workspaces_user ON student_code_workspaces(user_id, scope, updated_at DESC);
 `);
+
+const paymentCols = db.prepare('PRAGMA table_info(payments)').all() as { name: string }[];
+const paymentColNames = new Set(paymentCols.map((c) => c.name));
+if (!paymentColNames.has('discount_code')) {
+  db.exec("ALTER TABLE payments ADD COLUMN discount_code TEXT NOT NULL DEFAULT ''");
+}
+if (!paymentColNames.has('original_amount')) {
+  db.exec('ALTER TABLE payments ADD COLUMN original_amount REAL NOT NULL DEFAULT 0');
+}
+if (!paymentColNames.has('discount_amount')) {
+  db.exec('ALTER TABLE payments ADD COLUMN discount_amount REAL NOT NULL DEFAULT 0');
+}
 
 export function purgeExpiredDeletedAccounts(): number {
   const nowIso = new Date().toISOString();

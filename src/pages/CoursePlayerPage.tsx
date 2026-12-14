@@ -728,10 +728,12 @@ export const CoursePlayerPage: React.FC<CoursePlayerPageProps> = ({ courseId }) 
                   </span>
                 </div>
                 <CodePlayground
+                  workspaceScope="lesson"
+                  lessonId={activeLesson.id}
                   initialCode={activeLesson.last_code ?? activeLesson.starter_code}
                   language={activeLesson.code_language}
                   onCodeRun={(code) => handleCodeRun(activeLesson, code)}
-                  heightClass="h-96"
+                  heightClass="h-[430px]"
                 />
               </div>
             </>

@@ -205,6 +205,23 @@ export interface Lesson {
   created_at: string;
 }
 
+export type DiscountType = 'percent' | 'fixed';
+
+export interface DiscountCode {
+  id: number;
+  code: string;
+  discount_type: DiscountType;
+  discount_value: number;
+  course_id: number | null;
+  course_title_ar?: string | null;
+  course_title_en?: string | null;
+  max_uses: number | null;
+  used_count: number;
+  expires_at: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
 export interface PaymentRequest {
   id: number;
   user_id: number;
@@ -215,6 +232,9 @@ export interface PaymentRequest {
   course_title_ar?: string;
   course_title_en?: string;
   amount: number;
+  original_amount?: number;
+  discount_amount?: number;
+  discount_code?: string;
   method: PaymentMethod;
   sender_account: string;
   screenshot_data: string;
@@ -423,3 +443,18 @@ export interface SentStudentNotificationBatch {
   created_at: string;
 }
 
+export interface CodeWorkspaceFile {
+  name: string;
+  language: CodeLanguage | 'json' | 'text';
+  content: string;
+}
+
+export interface CodeWorkspaceProject {
+  project_key: string;
+  title: string;
+  scope: 'playground' | 'lesson';
+  lesson_id: number | null;
+  entry_file: string;
+  files: CodeWorkspaceFile[];
+  updated_at: string;
+}
