@@ -9,9 +9,11 @@ import {
 export function seedDatabase(): void {
   // Default payment & platform settings (only fills missing keys)
   const defaultSettings: [string, string][] = [
+    ['platform_name_ar', 'Code Pack AI'],
+    ['platform_name_en', 'Code Pack AI'],
     ['vodafone_cash_number', '01012345678'],
     ['instapay_address', 'codepack@instapay'],
-    ['instapay_name', 'Code Pack Academy'],
+    ['instapay_name', 'Code Pack AI Academy'],
     ['whatsapp_support', '201012345678'],
     ['telegram_support', 'https://t.me/codepack_support'],
   ];

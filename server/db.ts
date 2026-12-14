@@ -93,7 +93,7 @@ db.exec(`
     title_en TEXT NOT NULL,
     description_ar TEXT NOT NULL,
     description_en TEXT NOT NULL,
-    instructor_name TEXT NOT NULL DEFAULT 'Code Pack Team',
+    instructor_name TEXT NOT NULL DEFAULT 'Code Pack AI Team',
     level TEXT NOT NULL DEFAULT 'beginner',
     language_tag TEXT NOT NULL DEFAULT 'javascript',
     is_free INTEGER NOT NULL DEFAULT 1,

@@ -13,7 +13,9 @@ interface SitemapUrl {
 }
 
 function formatDate(dateInput?: string | number | Date | null): string {
-  if (!dateInput) return new Date().toISOString().split('T')[0];
+  if (!dateInput) {
+    return new Date().toISOString().split('T')[0];
+  }
   try {
     const d = new Date(dateInput);
     if (!isNaN(d.getTime())) {
@@ -30,7 +32,7 @@ function formatDate(dateInput?: string | number | Date | null): string {
 
 export function generateSitemapXml(baseUrl?: string): string {
   const origin = (baseUrl || CANONICAL_BASE_URL).replace(/\/+$/, '');
-  const today = formatDate();
+  const serverToday = formatDate();
 
   // Query published courses
   let courses: { id: number; created_at?: string }[] = [];
@@ -43,7 +45,7 @@ export function generateSitemapXml(baseUrl?: string): string {
   }
 
   // Get most recent content date for static roots
-  let latestCourseDate = today;
+  let latestCourseDate = serverToday;
   if (courses.length > 0) {
     const lastCourse = courses[courses.length - 1];
     if (lastCourse?.created_at) {
@@ -66,31 +68,31 @@ export function generateSitemapXml(baseUrl?: string): string {
     },
     {
       loc: `${origin}/playground`,
-      lastmod: today,
+      lastmod: serverToday,
       changefreq: 'weekly',
       priority: '0.8',
     },
     {
       loc: `${origin}/login`,
-      lastmod: today,
+      lastmod: serverToday,
       changefreq: 'monthly',
       priority: '0.5',
     },
     {
       loc: `${origin}/register`,
-      lastmod: today,
+      lastmod: serverToday,
       changefreq: 'monthly',
       priority: '0.5',
     },
     {
       loc: `${origin}/reset-password`,
-      lastmod: today,
+      lastmod: serverToday,
       changefreq: 'monthly',
       priority: '0.4',
     },
     {
       loc: `${origin}/settings`,
-      lastmod: today,
+      lastmod: serverToday,
       changefreq: 'monthly',
       priority: '0.4',
     },
@@ -153,11 +155,8 @@ export function generateSitemapXml(baseUrl?: string): string {
     )
     .join('\n');
 
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urlElements}
-</urlset>
-`;
+  // Exact XML without any leading space or blank lines, with requested xmlns="http://sitemaps.org"
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://sitemaps.org">\n${urlElements}\n</urlset>\n`;
 }
 
 export function saveSitemapToDisk(xml: string): void {
@@ -166,16 +165,26 @@ export function saveSitemapToDisk(xml: string): void {
     if (!fs.existsSync(publicDir)) {
       fs.mkdirSync(publicDir, { recursive: true });
     }
-    const publicSitemapPath = path.join(publicDir, 'sitemap.xml');
-    fs.writeFileSync(publicSitemapPath, xml, 'utf8');
+    const publicSitemapNewPath = path.join(publicDir, 'sitemap-new.xml');
+    fs.writeFileSync(publicSitemapNewPath, xml, 'utf8');
 
-    // Also update dist/sitemap.xml if dist folder exists
+    // Remove old sitemap.xml in public if it exists
+    const oldPublicSitemap = path.join(publicDir, 'sitemap.xml');
+    if (fs.existsSync(oldPublicSitemap)) {
+      fs.unlinkSync(oldPublicSitemap);
+    }
+
+    // Also update dist/sitemap-new.xml if dist folder exists
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
-      fs.writeFileSync(path.join(distDir, 'sitemap.xml'), xml, 'utf8');
+      fs.writeFileSync(path.join(distDir, 'sitemap-new.xml'), xml, 'utf8');
+      const oldDistSitemap = path.join(distDir, 'sitemap.xml');
+      if (fs.existsSync(oldDistSitemap)) {
+        fs.unlinkSync(oldDistSitemap);
+      }
     }
   } catch (err) {
-    console.error('[Sitemap] Failed to write sitemap to disk:', err);
+    console.error('[Sitemap] Failed to write sitemap-new.xml to disk:', err);
   }
 }
 

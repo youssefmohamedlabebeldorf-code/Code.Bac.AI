@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "Code Pack AI",
+  "short_name": "Code Pack AI",
+  "description": "منصة Code Pack AI لتعليم البرمجة التفاعلية - Interactive Bilingual Coding Education Platform",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#2563eb",
+  "background_color": "#0f172a",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

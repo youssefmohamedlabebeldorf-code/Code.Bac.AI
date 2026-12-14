@@ -382,12 +382,12 @@ function getPublicSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all() as { key: string; value: string }[];
   const map = new Map(rows.map((r) => [r.key, r.value]));
   return {
-    platform_name_ar: map.get('platform_name_ar') || 'كود باك',
-    platform_name_en: map.get('platform_name_en') || 'Code Pack',
+    platform_name_ar: map.get('platform_name_ar') || 'Code Pack AI',
+    platform_name_en: map.get('platform_name_en') || 'Code Pack AI',
     platform_logo: map.get('platform_logo') || '',
     vodafone_cash_number: map.get('vodafone_cash_number') || '01012345678',
     instapay_address: map.get('instapay_address') || 'codepack@instapay',
-    instapay_name: map.get('instapay_name') || 'Code Pack Academy',
+    instapay_name: map.get('instapay_name') || 'Code Pack AI Academy',
     whatsapp_support: map.get('whatsapp_support') || '201012345678',
     telegram_support: map.get('telegram_support') || 'https://t.me/codepack_support',
     require_student_approval: map.get('require_student_approval') === 'true',
@@ -6105,7 +6105,7 @@ async function startServer() {
     res.status(status).json({ error: err?.message || 'Internal server error' });
   });
 
-  app.get('/sitemap.xml', (req: Request, res: Response) => {
+  app.get('/sitemap-new.xml', (req: Request, res: Response) => {
     try {
       const protocol = isHttpsRequest(req) ? 'https' : req.protocol;
       const host = req.get('host') || 'ais-pre-4ef7ycjpejknsknp52u7mj-344811241016.europe-west2.run.app';
@@ -6118,6 +6118,10 @@ async function startServer() {
     } catch {
       res.status(500).send('<!-- Error generating sitemap -->');
     }
+  });
+
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    res.redirect(301, '/sitemap-new.xml');
   });
 
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.resolve(process.cwd(), 'dist'));

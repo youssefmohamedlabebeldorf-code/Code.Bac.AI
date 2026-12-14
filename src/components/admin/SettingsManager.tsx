@@ -253,8 +253,8 @@ export const SettingsManager: React.FC = () => {
       await apiFetch('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify({
-          platform_name_ar: platformNameAr.trim() || 'كود باك',
-          platform_name_en: platformNameEn.trim() || 'Code Pack',
+          platform_name_ar: platformNameAr.trim() || 'Code Pack AI',
+          platform_name_en: platformNameEn.trim() || 'Code Pack AI',
           platform_logo: platformLogo,
           vodafone_cash_number: vodafoneNumber,
           instapay_address: instapayAddress,
@@ -279,7 +279,7 @@ export const SettingsManager: React.FC = () => {
   };
 
   const canManageSettings = user?.role === 'super_admin' || user?.permissions.manage_settings;
-  const previewName = lang === 'ar' ? platformNameAr.trim() || 'كود باك' : platformNameEn.trim() || 'Code Pack';
+  const previewName = lang === 'ar' ? platformNameAr.trim() || 'Code Pack AI' : platformNameEn.trim() || 'Code Pack AI';
 
   const triggerJsonDownload = (data: unknown, fileName: string) => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -434,7 +434,7 @@ export const SettingsManager: React.FC = () => {
                   required
                   value={platformNameAr}
                   onChange={(e) => setPlatformNameAr(e.target.value)}
-                  placeholder="كود باك"
+                  placeholder="Code Pack AI"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold"
                 />
               </div>
@@ -447,7 +447,7 @@ export const SettingsManager: React.FC = () => {
                   dir="ltr"
                   value={platformNameEn}
                   onChange={(e) => setPlatformNameEn(e.target.value)}
-                  placeholder="Code Pack"
+                  placeholder="Code Pack AI"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold"
                 />
               </div>
@@ -462,7 +462,7 @@ export const SettingsManager: React.FC = () => {
                       {lang === 'ar' ? 'شعار المنصة الحالي' : 'Platform Logo'}
                     </div>
                     <div className="text-xs text-slate-500">
-                      {platformNameAr || 'كود باك'} · {platformNameEn || 'Code Pack'}
+                      {platformNameAr || 'Code Pack AI'} · {platformNameEn || 'Code Pack AI'}
                     </div>
                   </div>
                 </div>

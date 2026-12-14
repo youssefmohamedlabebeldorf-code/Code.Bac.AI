@@ -5,12 +5,12 @@ import { supabase } from '../lib/supabaseClient.ts';
 import { connectWs, disconnectWs, reconnectWsAuth } from '../lib/ws.ts';
 
 const DEFAULT_SETTINGS: PlatformSettings = {
-  platform_name_ar: 'كود باك',
-  platform_name_en: 'Code Pack',
+  platform_name_ar: 'Code Pack AI',
+  platform_name_en: 'Code Pack AI',
   platform_logo: '',
   vodafone_cash_number: '01012345678',
   instapay_address: 'codepack@instapay',
-  instapay_name: 'Code Pack Academy',
+  instapay_name: 'Code Pack AI Academy',
   whatsapp_support: '201012345678',
   telegram_support: 'https://t.me/codepack_support',
   require_student_approval: false,
@@ -112,18 +112,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [lang]);
 
   useEffect(() => {
-    const nameAr = platformSettings.platform_name_ar || 'كود باك';
-    const nameEn = platformSettings.platform_name_en || 'CodePack';
+    const name = platformSettings.platform_name_en || 'Code Pack AI';
     const nextTitle =
       lang === 'ar'
-        ? 'كود باك | CodePack - منصة تعلم البرمجة التفاعلية'
-        : 'CodePack - Interactive Coding Platform';
+        ? `${name} | منصة تعلم البرمجة التفاعلية`
+        : `${name} - Interactive Coding Platform`;
     document.title = nextTitle;
 
     const descText =
       lang === 'ar'
-        ? `منصة ${nameAr} (${nameEn}) لتعليم البرمجة باللغتين العربية والإنجليزية مع محرر أكواد تفاعلي ومسارات متدرجة.`
-        : `${nameEn} (${nameAr}) programming education platform with structured tracks and a live interactive code playground.`;
+        ? `منصة ${name} لتعليم البرمجة باللغتين العربية والإنجليزية مع محرر أكواد تفاعلي ومسارات متدرجة.`
+        : `${name} programming education platform with structured tracks and a live interactive code playground.`;
 
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) metaDesc.setAttribute('content', descText);
@@ -132,7 +131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const ogDesc = document.querySelector('meta[property="og:description"]');
     if (ogDesc) ogDesc.setAttribute('content', descText);
     const ogSiteName = document.querySelector('meta[property="og:site_name"]');
-    if (ogSiteName) ogSiteName.setAttribute('content', `${nameEn} — ${nameAr}`);
+    if (ogSiteName) ogSiteName.setAttribute('content', 'Code Pack AI');
     const twTitle = document.querySelector('meta[name="twitter:title"]');
     if (twTitle) twTitle.setAttribute('content', nextTitle);
     const twDesc = document.querySelector('meta[name="twitter:description"]');

@@ -2,8 +2,8 @@ import type { Language } from '../types.ts';
 
 export const copy = {
   ar: {
-    brand: 'كود باك',
-    brandEn: 'Code Pack',
+    brand: 'Code Pack AI',
+    brandEn: 'Code Pack AI',
     navTracks: 'المسارات',
     navCourses: 'الدورات',
     navPlayground: 'محرر الأكواد',
@@ -105,11 +105,11 @@ export const copy = {
     limitedPermissions: 'صلاحية محدودة',
     blocked: 'محظور',
     active: 'نشط',
-    footerCopyright: 'منصة كود باك لتعليم البرمجة. جميع الحقوق محفوظة.',
+    footerCopyright: 'منصة Code Pack AI لتعليم البرمجة. جميع الحقوق محفوظة.',
   },
   en: {
-    brand: 'Code Pack',
-    brandEn: 'كود باك',
+    brand: 'Code Pack AI',
+    brandEn: 'Code Pack AI',
     navTracks: 'Tracks',
     navCourses: 'Courses',
     navPlayground: 'Playground',
@@ -211,7 +211,7 @@ export const copy = {
     limitedPermissions: 'Limited Access',
     blocked: 'Blocked',
     active: 'Active',
-    footerCopyright: 'Code Pack Programming Education Platform. All rights reserved.',
+    footerCopyright: 'Code Pack AI Programming Education Platform. All rights reserved.',
   },
 };
 

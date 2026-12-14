@@ -66,8 +66,8 @@ export const CertificateModal: React.FC<CertificateModalProps> = ({ certificate,
 
   const brandName =
     certLang === 'ar'
-      ? platformSettings.platform_name_ar || 'كود باك'
-      : platformSettings.platform_name_en || 'Code Pack';
+      ? platformSettings.platform_name_ar || 'Code Pack AI'
+      : platformSettings.platform_name_en || 'Code Pack AI';
 
   const courseTitle =
     certLang === 'ar'

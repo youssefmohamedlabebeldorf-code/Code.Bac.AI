@@ -33,12 +33,12 @@ import type {
 } from '../types.ts';
 
 const DEFAULT_SETTINGS: PlatformSettings = {
-  platform_name_ar: 'كود باك',
-  platform_name_en: 'Code Pack',
+  platform_name_ar: 'Code Pack AI',
+  platform_name_en: 'Code Pack AI',
   platform_logo: '',
   vodafone_cash_number: '01012345678',
   instapay_address: 'codepack@instapay',
-  instapay_name: 'Code Pack Academy',
+  instapay_name: 'Code Pack AI Academy',
   whatsapp_support: '201012345678',
   telegram_support: 'https://t.me/codepack_support',
   require_student_approval: false,
@@ -1200,7 +1200,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       student_name: user.full_name,
       course_title_ar: course.title_ar,
       course_title_en: course.title_en,
-      instructor_name: course.instructor_name || 'Code Pack',
+      instructor_name: course.instructor_name || 'Code Pack AI',
       completion_date: new Date().toISOString().slice(0, 10),
       issued_by: 'student_claim',
       heading_ar: 'شهادة إتمام دورة تدريبية',
@@ -2239,7 +2239,7 @@ export async function handleSupabaseApi<T = any>(rawPath: string, options: Reque
       student_name: String(body.student_name || ''),
       course_title_ar: String(body.course_title_ar || ''),
       course_title_en: String(body.course_title_en || ''),
-      instructor_name: String(body.instructor_name || 'Code Pack'),
+      instructor_name: String(body.instructor_name || 'Code Pack AI'),
       completion_date: String(body.completion_date || new Date().toISOString().slice(0, 10)),
       issued_by: user?.username || 'admin',
       heading_ar: String(body.heading_ar || 'شهادة إتمام دورة تدريبية'),
