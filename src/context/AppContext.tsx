@@ -112,17 +112,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [lang]);
 
   useEffect(() => {
-    const name = platformSettings.platform_name_en || 'Code Pack AI';
+    const rawName = lang === 'ar' ? platformSettings.platform_name_ar : platformSettings.platform_name_en;
+    const name = rawName && rawName.trim() ? rawName.trim() : 'Code Pack AI';
     const nextTitle =
       lang === 'ar'
         ? `${name} | منصة تعلم البرمجة التفاعلية`
-        : `${name} - Interactive Coding Platform`;
+        : `${name} | Interactive Coding Platform`;
     document.title = nextTitle;
 
     const descText =
       lang === 'ar'
-        ? `منصة ${name} لتعليم البرمجة باللغتين العربية والإنجليزية مع محرر أكواد تفاعلي ومسارات متدرجة.`
-        : `${name} programming education platform with structured tracks and a live interactive code playground.`;
+        ? `منصة ${name} لتعلم البرمجة عملياً بالعربية والإنجليزية عبر مسارات تفاعلية، محرر أكواد متعدد الملفات، اختبارات، وشهادات معتمدة.`
+        : `Learn programming hands-on with ${name} through structured tracks, a multi-file code playground, assessments, and certificates.`;
 
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) metaDesc.setAttribute('content', descText);
@@ -131,7 +132,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const ogDesc = document.querySelector('meta[property="og:description"]');
     if (ogDesc) ogDesc.setAttribute('content', descText);
     const ogSiteName = document.querySelector('meta[property="og:site_name"]');
-    if (ogSiteName) ogSiteName.setAttribute('content', 'Code Pack AI');
+    if (ogSiteName) ogSiteName.setAttribute('content', name);
     const twTitle = document.querySelector('meta[name="twitter:title"]');
     if (twTitle) twTitle.setAttribute('content', nextTitle);
     const twDesc = document.querySelector('meta[name="twitter:description"]');
@@ -153,6 +154,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       document.head.appendChild(ogUrl);
     }
     ogUrl.content = canonicalUrl;
+
+    const ogImageUrl = `${window.location.origin}/icon.png`;
+    const ogImg = document.querySelector('meta[property="og:image"]') as HTMLMetaElement | null;
+    if (ogImg) ogImg.content = ogImageUrl;
+    const twImg = document.querySelector('meta[name="twitter:image"]') as HTMLMetaElement | null;
+    if (twImg) twImg.content = ogImageUrl;
 
     let iconLink = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
     if (!iconLink) {

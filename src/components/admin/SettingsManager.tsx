@@ -13,6 +13,7 @@ import {
 import { useApp } from '../../context/AppContext.tsx';
 import { apiFetch } from '../../lib/api.ts';
 import type { UserProfile } from '../../types.ts';
+import { CloudflareUsageWidget } from './CloudflareUsageWidget.tsx';
 
 interface BackupStats {
   students: number;
@@ -318,6 +319,8 @@ export const SettingsManager: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      <CloudflareUsageWidget />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
       {/* Payment & Support Settings */}
       {canManageSettings && (

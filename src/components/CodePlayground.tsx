@@ -785,20 +785,20 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
   };
 
   const handleDeleteFile = (fileName: string) => {
-    if (activeProject.files.length <= 1) {
-      notify(lang === 'ar' ? 'يجب الإبقاء على ملف واحد على الأقل' : 'At least one file is required', 'error');
-      return;
-    }
     const remaining = activeProject.files.filter((f) => f.name !== fileName);
-    const nextEntry = activeProject.entry_file === fileName ? remaining[0].name : activeProject.entry_file;
+    const nextEntry =
+      remaining.length === 0
+        ? 'index.html'
+        : activeProject.entry_file === fileName
+          ? remaining[0].name
+          : activeProject.entry_file;
+    const nextFiles = remaining.length === 0 ? [{ name: 'index.html', language: 'html' as const, content: '' }] : remaining;
     updateActiveProject((proj) => ({
       ...proj,
       entry_file: nextEntry,
-      files: remaining,
+      files: nextFiles,
     }));
-    if (activeFileName === fileName) {
-      setActiveFileName(remaining[0].name);
-    }
+    setActiveFileName(nextFiles[0].name);
   };
 
   const handleCommitRename = (oldName: string) => {
@@ -1195,15 +1195,6 @@ export const CodePlayground: React.FC<CodePlaygroundProps> = ({
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copied ? labels.copied : labels.copyCode}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>{labels.resetCode}</span>
           </button>
 
           <button

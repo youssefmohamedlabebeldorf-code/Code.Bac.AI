@@ -614,7 +614,7 @@ export const SupervisorsManager: React.FC<SupervisorsManagerProps> = ({ onOpenSt
               !isSelfNonPrimary &&
               (sup.role !== 'super_admin' || Boolean(user?.is_primary));
             return (
-              <div key={sup.id} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div key={sup.id} className="p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-sm text-slate-900 dark:text-white">{sup.full_name}</span>
